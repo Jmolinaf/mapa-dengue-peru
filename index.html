@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Seguridad: solo se ejecuta código de este mismo sitio; el único servidor externo son las imágenes del mapa base -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Dengue en el Perú · Mapa interactivo</title>
+  <meta name="description" content="Mapa interactivo de casos de dengue por distrito y departamento del Perú, con datos abiertos del MINSA que se actualizan solos.">
+  <meta property="og:title" content="Dengue en el Perú · Mapa interactivo">
+  <meta property="og:description" content="Casos de dengue por distrito, semáforo, tendencias y quiénes se enferman. Datos abiertos del MINSA.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d6342c'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+  <a class="saltar" href="#tablero">Ir al mapa</a>
+
+  <header class="barra">
+    <div class="marca">
+      <span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div>
+        <h1>Dengue en el Perú</h1>
+        <p class="sub">Mapa interactivo con datos abiertos del MINSA</p>
+      </div>
+    </div>
+    <nav aria-label="Secciones">
+      <a href="#ahora">Ahora</a>
+      <a href="#tablero">Mapa por distrito</a>
+      <a href="#historia">Tendencias</a>
+      <a href="#quienes">¿Quiénes?</a>
+      <a href="#aprende">Qué es el dengue</a>
+      <!-- <a href="#invento">Ovitrampa</a> -->
+      <a href="#acerca">Los datos</a>
+    </nav>
+  </header>
+
+  <!-- Estado de los datos -->
+  <section class="estado-datos" aria-live="polite">
+    <div class="estado-fila">
+      <span class="punto-vivo" aria-hidden="true"></span>
+      <span id="estado-texto">Cargando datos del MINSA…</span>
+    </div>
+    <div id="aviso-desfase" class="aviso-desfase" hidden></div>
+  </section>
+
+  <!-- Situación actual (informe semanal del CDC) -->
+  <section id="ahora" class="seccion ahora" hidden>
+    <p class="etiqueta" id="ahora-etiqueta">Ahora</p>
+    <h2 id="ahora-titulo">¿Cómo va el dengue este año?</h2>
+    <p class="resumen" id="ahora-resumen"></p>
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-v" id="a-casos">–</span><span class="kpi-l" id="a-casos-l">Casos este año</span></div>
+      <div class="kpi"><span class="kpi-v" id="a-veces">–</span><span class="kpi-l" id="a-veces-l">Frente al año pasado</span></div>
+      <div class="kpi"><span class="kpi-v" id="a-def">–</span><span class="kpi-l" id="a-def-l">Fallecidos</span></div>
+      <div class="kpi"><span class="kpi-v" id="a-ultima">–</span><span class="kpi-l" id="a-ultima-l">Casos en la semana más alta</span></div>
+      <div class="kpi"><span class="kpi-v" id="a-tend">–</span><span class="kpi-l">Últimas 4 semanas completas vs 4 anteriores</span></div>
+    </div>
+    <div class="ahora-grid">
+      <div class="mapa-caja">
+        <div id="mapa-ahora" role="region" aria-label="Mapa de casos recientes por departamento"></div>
+        <div class="leyenda" id="leyenda-ahora"></div>
+      </div>
+      <div class="ahora-lado">
+        <div class="panel">
+          <div class="titulo-grafico">
+            <h3 id="ahora-curva-titulo">Casos por semana · todo el Perú</h3>
+            <button type="button" class="btn btn-sec btn-chico" id="ahora-todo" hidden>Ver todo el Perú</button>
+          </div>
+          <p class="explica" id="ahora-curva-explica"></p>
+          <div class="grafico"><canvas id="g-ahora" role="img" aria-label="Casos de dengue por semana en el año en curso"></canvas></div>
+        </div>
+        <div class="panel">
+          <h3>Departamentos</h3>
+          <p class="nota">Toca una fila o el mapa para ver su curva.</p>
+          <div class="tabla-caja corta">
+            <table class="ranking">
+              <thead><tr><th>Departamento</th><th>Casos del año</th><th>Últ. 4 sem.</th><th>Tendencia</th></tr></thead>
+              <tbody id="ahora-tabla"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="nota" id="ahora-fuente"></p>
+  </section>
+
+  <!-- Resumen en palabras -->
+  <section class="intro">
+    <p class="etiqueta" id="intro-etiqueta">Resumen</p>
+    <p id="resumen" class="resumen">Preparando el resumen…</p>
+    <ol class="guia" aria-label="Cómo usar el mapa">
+      <li><b>Elige un año</b> y un rango de semanas en el panel «¿Qué quieres ver?».</li>
+      <li><b>Toca un distrito</b> o departamento en el mapa para ver su detalle y su curva.</li>
+      <li><b>Mira el color:</b> el semáforo resume cuántos casos hubo; puedes cambiar las reglas.</li>
+    </ol>
+  </section>
+
+  <main id="tablero" class="tablero">
+    <!-- Filtros -->
+    <aside class="panel filtros" aria-label="Filtros">
+      <h2>¿Qué quieres ver?</h2>
+      <label>Año
+        <select id="f-anio"></select>
+      </label>
+      <div class="rango">
+        <span>Semanas epidemiológicas <button type="button" class="ayuda" data-ayuda="semana" aria-label="¿Qué es una semana epidemiológica?">?</button></span>
+        <div class="fila">
+          <label>Desde <input type="number" id="f-sem-desde" min="1" max="53" value="1"></label>
+          <label>Hasta <input type="number" id="f-sem-hasta" min="1" max="53" value="53"></label>
+        </div>
+        <div class="fila">
+          <button type="button" id="btn-anio" class="btn btn-sec">Año completo</button>
+          <button type="button" id="btn-ult4" class="btn btn-sec" title="Solo las 4 últimas semanas con datos">Últimas 4</button>
+        </div>
+        <button type="button" id="btn-play" class="btn btn-ancho" title="Ver cómo avanza el dengue semana a semana">▶ Animar el año</button>
+      </div>
+      <label>Departamento
+        <select id="f-dep"><option value="">Todo el Perú</option></select>
+      </label>
+      <label>Buscar distrito
+        <input id="f-buscar" list="lista-distritos" placeholder="Ej. Chincha Alta" autocomplete="off">
+        <datalist id="lista-distritos"></datalist>
+      </label>
+      <fieldset id="f-dx">
+        <legend>Diagnóstico <button type="button" class="ayuda" data-ayuda="diagnostico" aria-label="¿Confirmado o probable?">?</button></legend>
+      </fieldset>
+      <fieldset id="f-forma">
+        <legend>Gravedad <button type="button" class="ayuda" data-ayuda="gravedad" aria-label="¿Qué significan los niveles de gravedad?">?</button></legend>
+      </fieldset>
+
+      <h2>Mapa</h2>
+      <div class="segmentado" role="group" aria-label="Modo del mapa">
+        <button type="button" data-modo="semaforo" class="activo" aria-pressed="true">Semáforo</button>
+        <button type="button" data-modo="calor" aria-pressed="false">Intensidad</button>
+      </div>
+      <div class="segmentado" role="group" aria-label="Nivel del mapa">
+        <button type="button" data-nivel="distrito" class="activo" aria-pressed="true">Distritos</button>
+        <button type="button" data-nivel="departamento" aria-pressed="false">Departamentos</button>
+      </div>
+
+      <details class="reglas">
+        <summary>Reglas del semáforo</summary>
+        <label>Criterio
+          <select id="f-criterio">
+            <option value="casos">Casos en el período</option>
+            <option value="tendencia">Tendencia (4 últimas semanas vs 4 anteriores)</option>
+          </select>
+        </label>
+        <div id="reglas-casos">
+          <label>Amarillo desde <input type="number" id="u-amarillo" min="1" value="10"> casos</label>
+          <label>Rojo desde <input type="number" id="u-rojo" min="1" value="100"> casos</label>
+        </div>
+        <div id="reglas-tendencia" hidden>
+          <label>Rojo si sube más de <input type="number" id="u-sube" min="0" value="20"> %</label>
+          <label>Con al menos <input type="number" id="u-minimo" min="1" value="5"> casos recientes</label>
+        </div>
+        <p class="nota">Los umbrales son referenciales y ajustables. No son criterios oficiales del MINSA.</p>
+      </details>
+    </aside>
+
+    <!-- Centro: indicadores + mapa + curva -->
+    <section class="centro" aria-label="Mapa e indicadores">
+      <div class="kpis">
+        <div class="kpi"><span class="kpi-v" id="k-total">–</span><span class="kpi-l">Casos en el período</span></div>
+        <div class="kpi"><span class="kpi-v" id="k-dist">–</span><span class="kpi-l">Distritos con casos</span></div>
+        <div class="kpi"><span class="kpi-v" id="k-rojo">–</span><span class="kpi-l"><span class="punto" style="background:var(--rojo)"></span> Distritos en rojo</span></div>
+        <div class="kpi"><span class="kpi-v" id="k-grave">–</span><span class="kpi-l">Con signos de alarma o graves<span id="k-grave-pct"></span></span></div>
+        <div class="kpi"><span class="kpi-v" id="k-tend">–</span><span class="kpi-l">Últimas 4 semanas vs 4 anteriores</span></div>
+      </div>
+      <div class="mapa-caja">
+        <div id="mapa" role="region" aria-label="Mapa del Perú con casos de dengue"></div>
+        <div class="leyenda" id="leyenda"></div>
+        <div class="cargando" id="cargando">Cargando mapa…</div>
+      </div>
+      <div class="panel">
+        <div class="titulo-grafico">
+          <h2 id="titulo-curva">Casos por semana</h2>
+          <span class="nota">Toca una barra para ver solo esa semana</span>
+        </div>
+        <p class="explica" id="explica-curva"></p>
+        <div class="grafico"><canvas id="g-semanas" aria-label="Casos por semana epidemiológica" role="img"></canvas></div>
+      </div>
+    </section>
+
+    <!-- Derecha: detalle + ranking -->
+    <aside class="panel lateral" aria-label="Detalle y ranking">
+      <div id="detalle" class="detalle">
+        <h2>Detalle</h2>
+        <p class="nota">Toca un distrito o departamento en el mapa, o una fila de la tabla, para ver su detalle.</p>
+      </div>
+      <h2 id="titulo-ranking">Distritos con más casos</h2>
+      <div class="tabla-caja">
+        <table class="ranking">
+          <thead><tr><th>#</th><th>Lugar</th><th>Casos</th><th><span class="vh">Semáforo</span></th></tr></thead>
+          <tbody id="ranking"></tbody>
+        </table>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Historia -->
+  <section id="historia" class="seccion">
+    <p class="etiqueta">Tendencias</p>
+    <h2>¿Cómo ha cambiado el dengue con los años?</h2>
+    <p class="explica" id="explica-historia"></p>
+    <div class="panel">
+      <div class="grafico alto"><canvas id="g-anios" role="img" aria-label="Casos de dengue por año en el Perú"></canvas></div>
+      <p class="nota">Toca un año para verlo en el mapa. El último año puede estar incompleto si el MINSA aún no termina de cargarlo.</p>
+    </div>
+  </section>
+
+  <!-- Quiénes -->
+  <section id="quienes" class="seccion">
+    <p class="etiqueta">Perfil de los casos</p>
+    <h2 id="titulo-quienes">¿Quiénes se enferman?</h2>
+    <p class="explica" id="explica-quienes"></p>
+    <div class="perfil">
+      <div class="panel"><h3>Gravedad</h3><div id="p-gravedad" class="barras"></div></div>
+      <div class="panel"><h3>Edad</h3><div id="p-edad" class="barras"></div></div>
+      <div class="panel"><h3>Sexo</h3><div id="p-sexo" class="barras"></div></div>
+      <div class="panel"><h3>Diagnóstico</h3><div id="p-dx" class="barras"></div></div>
+    </div>
+  </section>
+
+  <!-- Aprende -->
+  <section id="aprende" class="seccion">
+    <p class="etiqueta">Aprende</p>
+    <h2>¿Qué es el dengue?</h2>
+    <div class="tarjetas">
+      <article class="tarjeta">
+        <h3>Lo transmite un zancudo</h3>
+        <p>El dengue es una infección por virus que transmite la hembra del zancudo <i>Aedes aegypti</i> al picar. No se contagia de persona a persona. El zancudo pica de día y se cría en agua limpia acumulada: baldes, tanques, floreros, llantas y botellas.</p>
+      </article>
+      <article class="tarjeta">
+        <h3>Síntomas</h3>
+        <p>Fiebre alta de golpe, dolor de cabeza y detrás de los ojos, dolor de músculos y articulaciones, náuseas y a veces manchas rojas en la piel. Suelen aparecer entre 4 y 10 días después de la picadura.</p>
+      </article>
+      <article class="tarjeta alerta">
+        <h3>Signos de alarma: ve de inmediato al centro de salud</h3>
+        <ul>
+          <li>Dolor intenso en la barriga</li>
+          <li>Vómitos que no paran</li>
+          <li>Sangrado de encías o nariz, o sangre en el vómito o las heces</li>
+          <li>Mucho cansancio, somnolencia o irritabilidad</li>
+          <li>Hinchazón por acumulación de líquido</li>
+        </ul>
+        <p>Suelen aparecer cuando <b>baja la fiebre</b>, entre el 3.<sup>er</sup> y el 7.<sup>o</sup> día. Ese es el momento más peligroso.</p>
+      </article>
+      <article class="tarjeta">
+        <h3>Qué hacer y qué no</h3>
+        <p>Acude al establecimiento de salud más cercano si tienes fiebre. Toma mucho líquido y descansa. <b>No te automediques:</b> la aspirina y el ibuprofeno pueden aumentar el riesgo de sangrado. Orientación gratuita: <b>Línea 113</b> del MINSA.</p>
+      </article>
+      <article class="tarjeta">
+        <h3>Cómo prevenirlo en casa</h3>
+        <p><b>Tapa</b> los depósitos de agua, <b>lava y escobilla</b> baldes y tanques cada semana, <b>voltea</b> lo que pueda juntar agua y <b>elimina</b> lo que no uses (llantas, latas, botellas). Usa mosquiteros y repelente, sobre todo de día.</p>
+      </article>
+    </div>
+
+    <h3 class="sub-seccion">Glosario para leer el mapa</h3>
+    <dl class="glosario">
+      <div id="g-semana"><dt>Semana epidemiológica (SE)</dt><dd>Forma estándar de contar el tiempo en salud pública: el año se divide en 52 o 53 semanas que van de domingo a sábado. La SE 1 empieza a inicios de enero. Los casos se cuentan en la semana en que empezaron los síntomas o se notificaron.</dd></div>
+      <div id="g-diagnostico"><dt>Confirmado y probable</dt><dd><b>Confirmado:</b> un análisis de laboratorio comprobó el virus. <b>Probable:</b> la persona tiene los síntomas y vive o estuvo en una zona con dengue, pero no hay prueba de laboratorio (o aún no llega el resultado).</dd></div>
+      <div id="g-gravedad"><dt>Gravedad</dt><dd><b>Sin signos de alarma:</b> la forma más común; se controla en casa con vigilancia. <b>Con signos de alarma:</b> necesita atención y observación en un establecimiento de salud. <b>Grave:</b> hay choque, sangrado importante o daño de órganos; requiere hospitalización.</dd></div>
+      <div><dt>Ubigeo</dt><dd>Código de 6 dígitos del INEI que identifica a cada distrito: 2 del departamento, 2 de la provincia y 2 del distrito.</dd></div>
+      <div><dt>Semáforo</dt><dd>Colores de esta página para leer rápido el mapa: <span class="chip verde">Verde</span> pocos casos, <span class="chip amarillo">Amarillo</span> casos moderados, <span class="chip rojo">Rojo</span> muchos casos (o casos subiendo, si eliges el criterio de tendencia). Las reglas son ajustables y no son alertas oficiales.</dd></div>
+    </dl>
+  </section>
+
+  <!-- Invento (oculto por ahora: para mostrarlo, quita "hidden" aquí y descomenta el enlace del menú) -->
+  <section id="invento" class="invento" hidden>
+    <div class="invento-texto">
+      <p class="etiqueta">Hecho en Chincha, Ica</p>
+      <h2>Ovitrampa autocida inteligente</h2>
+      <p class="lead">El mapa del MINSA muestra dónde ya hay casos. La ovitrampa avisa dónde está creciendo el zancudo <b>antes</b> de que lleguen los casos, casa por casa.</p>
+      <div class="pasos">
+        <div class="paso"><span>1</span><h3>Atrae</h3><p>Un balde negro con agua de pasto fermentado atrae a la hembra que busca poner huevos.</p></div>
+        <div class="paso"><span>2</span><h3>Atrapa</h3><p>Una malla cierra el agua y la hembra queda pegada en una tarjeta adhesiva. Sin químicos y sin convertirse en criadero.</p></div>
+        <div class="paso"><span>3</span><h3>Cuenta</h3><p>Una cámara ESP32-CAM fotografía la tarjeta cada día y un programa cuenta los zancudos.</p></div>
+        <div class="paso"><span>4</span><h3>Avisa</h3><p>Los conteos llegan a un mapa con semáforo por cuadra, para actuar donde hace falta.</p></div>
+      </div>
+      <div class="precios">
+        <div><b>≈ S/ 10</b><span>Versión básica, sin electrónica. Se reporta con una foto del celular.</span></div>
+        <div><b>≈ S/ 90</b><span>Versión inteligente, con cámara, WiFi y panel solar.</span></div>
+      </div>
+      <p>¿Eres de una posta, colegio, municipalidad o junta vecinal y quieres sumarte al piloto?</p>
+      <a class="btn" href="mailto:TU_CORREO@ejemplo.com?subject=Piloto%20ovitrampa">Escríbeme</a>
+    </div>
+    <figure class="invento-foto" id="foto-trampa">
+      <img src="img/ovitrampa.jpg" alt="Foto de la ovitrampa inteligente" id="img-trampa">
+      <figcaption>Pon aquí una foto de tu trampa: <code>img/ovitrampa.jpg</code></figcaption>
+    </figure>
+  </section>
+
+  <footer id="acerca" class="pie">
+    <h2>Acerca de los datos</h2>
+    <div class="pie-columnas">
+      <div>
+        <h3>De dónde salen</h3>
+        <p>Casos notificados al sistema de vigilancia (RENACE) del Centro Nacional de Epidemiología, Prevención y Control de Enfermedades (CDC-MINSA), publicados en la
+          <a id="link-dataset" href="https://www.datosabiertos.gob.pe/dataset/vigilancia-epidemiol%C3%B3gica-de-dengue" target="_blank" rel="noopener noreferrer">Plataforma Nacional de Datos Abiertos</a>
+          con licencia ODC-BY.</p>
+        <p>Límites de distritos: <a href="https://github.com/juaneladio/peru-geojson" target="_blank" rel="noopener noreferrer">peru-geojson</a> (MPL 2.0). Mapa base: © colaboradores de OpenStreetMap.</p>
+      </div>
+      <div>
+        <h3>Cómo se actualiza</h3>
+        <p>Todos los días, un proceso automático de GitHub revisa si el MINSA publicó un archivo nuevo. Si lo hay, lo descarga, lo resume y vuelve a publicar esta página. Nadie tiene que subir nada a mano.</p>
+        <p id="pie-actualizacion" class="nota"></p>
+      </div>
+      <div>
+        <h3>Tenlo en cuenta</h3>
+        <ul>
+          <li>Son datos <b>preliminares</b>: las semanas recientes pueden subir cuando llegan notificaciones atrasadas.</li>
+          <li>Se muestran <b>casos</b>, no tasas por habitante: un distrito muy poblado puede tener más casos sin tener más riesgo.</li>
+          <li>Algunos distritos creados hace poco no tienen forma en el mapa; sus casos sí cuentan en los totales y en la tabla.</li>
+          <li>El semáforo es una ayuda visual. <b>La fuente oficial es el MINSA.</b></li>
+        </ul>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Ventana de ayuda -->
+  <div id="burbuja" class="burbuja" role="dialog" aria-modal="false" hidden>
+    <button type="button" class="cerrar" aria-label="Cerrar">×</button>
+    <div id="burbuja-texto"></div>
+  </div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/chartjs/chart.umd.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

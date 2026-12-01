@@ -1,0 +1,8 @@
+.DS_Store
+Thumbs.db
+.vscode/
+node_modules/
+_site/
+data/estado.json
+*.tmp
+*.csv
