@@ -19,6 +19,29 @@
   <link rel="stylesheet" href="css/estilos.css">
 </head>
 <body>
+  <!-- Intro de 1 segundo: un zancudo cruza volando (se oculta sola, aun sin JavaScript) -->
+  <div class="intro" id="intro" aria-hidden="true">
+    <div class="intro-vuelo">
+      <svg class="zancudo" viewBox="0 0 120 80">
+        <g class="alas">
+          <ellipse class="ala ala-1" cx="58" cy="26" rx="26" ry="9" transform="rotate(-24 58 26)"/>
+          <ellipse class="ala ala-2" cx="64" cy="28" rx="22" ry="7" transform="rotate(-8 64 28)"/>
+        </g>
+        <g class="patas">
+          <path d="M52 44 L36 64 L28 76M58 45 L52 68 L48 79M64 44 L74 66 L80 78M70 42 L90 58 L100 70M48 42 L30 52 L16 56M74 40 L96 46 L110 46"/>
+        </g>
+        <path class="abdomen" d="M66 40 Q90 44 108 54 Q92 50 66 46 Z"/>
+        <path class="rayas" d="M76 42.5 l2 5M86 45 l2 4.5M96 48.5 l1.6 3.5"/>
+        <ellipse class="torax" cx="58" cy="41" rx="11" ry="8"/>
+        <path class="rayas" d="M52 37 q6 -3 12 0"/>
+        <circle class="cabeza" cx="45" cy="40" r="6"/>
+        <path class="pico" d="M40 41 L22 46"/>
+        <path class="antena" d="M43 35 L34 26M44 35 L38 24"/>
+      </svg>
+    </div>
+    <p class="intro-titulo">Dengue en el Perú</p>
+  </div>
+
   <!-- Cabecera -->
   <header class="cabecera">
     <a class="marca" href="#inicio" aria-label="Dengue en el Perú, ir al inicio">
@@ -27,7 +50,7 @@
       </span>
       <span class="marca-texto"><b>Dengue en el Perú</b><small>Datos del MINSA, explicados</small></span>
     </a>
-    <span class="estado-pill" id="estado-pill"><i aria-hidden="true"></i><span id="estado-corto">Cargando…</span></span>
+    <a class="estado-pill" id="estado-pill" href="#inicio" title="¿Los casos suben o bajan?"><i aria-hidden="true"></i><span id="estado-corto">Cargando…</span></a>
   </header>
   <div class="greca" aria-hidden="true"></div>
 
@@ -41,10 +64,22 @@
         <p class="bajada" id="ahora-resumen">Cargando los últimos datos…</p>
       </div>
 
+      <!-- Alerta: cómo vamos esta semana -->
+      <div class="alerta" id="alerta-ahora" role="status" hidden>
+        <span class="alerta-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l10 18H2L12 3zM12 10v5M12 18v.5"/></svg></span>
+        <div class="alerta-texto">
+          <b id="alerta-titulo"></b>
+          <p id="alerta-cuerpo"></p>
+          <div class="alerta-acciones" id="alerta-acciones">
+            <a href="#aprende">💧 Tapa el agua</a><a href="#aprende">🧽 Lava y escobilla</a><a href="#aprende">🪣 Voltea lo que junte agua</a><a href="#aprende">🦟 Usa repelente</a>
+          </div>
+        </div>
+      </div>
+
       <div class="cifras-grandes" id="cifras-ahora">
         <div class="cifra c-rojo"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 3"/></svg></span><b id="a-casos">–</b><span id="a-casos-l">casos este año</span><small id="a-casos-s"></small></div>
         <div class="cifra c-ocre"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18l6-6 4 4 6-8M14 8h6v6"/></svg></span><b id="a-veces">–</b><span id="a-veces-l">frente al año pasado</span><small id="a-veces-s"></small></div>
-        <div class="cifra c-chicha"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v4a5 5 0 0 1-10 0V3zM12 12v9M8 21h8"/></svg></span><b id="a-dia">–</b><span id="a-dia-l">casos nuevos por día</span><small id="a-dia-s"></small></div>
+        <div class="cifra c-chicha" id="cifra-dia"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v4a5 5 0 0 1-10 0V3zM12 12v9M8 21h8"/></svg></span><b id="a-dia">–</b><span id="a-dia-l">casos nuevos por día</span><small id="a-dia-s"></small></div>
         <div class="cifra c-granate"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"/></svg></span><b id="a-def">–</b><span id="a-def-l">personas fallecidas</span><small id="a-def-s"></small></div>
       </div>
 
@@ -69,7 +104,7 @@
             <div id="mapa-ahora" class="mapa" role="region" aria-label="Mapa de casos recientes por departamento"></div>
             <div class="leyenda" id="leyenda-ahora"></div>
           </div>
-          <div class="lectura"><b>Cómo leerlo:</b> <span id="ahora-mapa-explica">cuanto más oscuro el departamento, más casos tuvo en el último mes. Tócalo para ver su curva.</span></div>
+          <div class="lectura"><b>Cómo leerlo:</b> <span id="ahora-mapa-explica">cuanto más oscuro el departamento, más casos tuvo en el último mes. Tócalo para ver su curva.</span> El borde rojo marca los departamentos donde los casos están subiendo.</div>
         </article>
 
         <article class="tarjeta-grafico">
@@ -79,7 +114,7 @@
           </header>
           <div class="filas-barra" id="ahora-ranking"></div>
           <button type="button" class="btn btn-sec btn-ancho" id="ahora-ver-todos" hidden>Ver todos los departamentos</button>
-          <div class="lectura"><b>Cómo leerlo:</b> la barra es el total del año. La flecha dice si en el último mes los casos <span class="sube">▲ subieron</span> o <span class="baja">▼ bajaron</span> frente al mes anterior.</div>
+          <div class="lectura"><b>Cómo leerlo:</b> la barra morada es el total del año. La mini curva muestra las últimas semanas: si va hacia arriba, los casos crecen. La flecha dice si en el último mes los casos <span class="sube">▲ subieron</span> o <span class="baja">▼ bajaron</span> frente al mes anterior.</div>
         </article>
       </div>
 
@@ -166,11 +201,18 @@
             <div class="kpi"><b id="k-grave">–</b><span>con signos de alarma o graves<span id="k-grave-pct"></span></span></div>
             <div class="kpi"><b id="k-tend">–</b><span>último mes vs mes anterior</span></div>
           </div>
-          <div class="mapa-caja">
-            <div id="mapa-distritos" class="mapa mapa-grande" role="region" aria-label="Mapa del Perú con casos de dengue"></div>
-            <div class="leyenda" id="leyenda"></div>
-            <div class="cargando" id="cargando"><span class="girando" aria-hidden="true"></span>Cargando mapa…</div>
-          </div>
+          <article class="tarjeta-grafico tarjeta-mapa">
+            <header>
+              <p class="etiqueta" id="mapa-lugar">Mapa</p>
+              <h2>Casos por lugar</h2>
+            </header>
+            <div class="mapa-caja">
+              <div id="mapa-distritos" class="mapa mapa-grande" role="region" aria-label="Mapa del Perú con casos de dengue"></div>
+              <div class="leyenda" id="leyenda"></div>
+              <div class="cargando" id="cargando"><span class="girando" aria-hidden="true"></span>Cargando mapa…</div>
+            </div>
+            <div class="lectura"><b>Cómo leerlo:</b> cada pedacito es un distrito (o una región, si eliges «Regiones»). El color sigue el semáforo: <span class="chip rojo">Rojo</span> muchos casos, <span class="chip amarillo">Amarillo</span> moderados, <span class="chip verde">Verde</span> pocos y gris sin casos. Con «Intensidad», más oscuro = más casos. Acerca el mapa con los botones + y − o con dos dedos, y toca un distrito para ver su detalle.</div>
+          </article>
           <article class="tarjeta-grafico">
             <header>
               <p class="etiqueta" id="curva-lugar">Todo el Perú</p>
@@ -223,10 +265,14 @@
         <p class="bajada" id="explica-quienes"></p>
       </div>
       <div class="perfil">
-        <article class="panel"><h3>¿Qué tan grave fue?</h3><div id="p-gravedad" class="barras"></div></article>
-        <article class="panel"><h3>¿Qué edad tenían?</h3><div id="p-edad" class="barras"></div></article>
-        <article class="panel"><h3>¿Mujeres u hombres?</h3><div id="p-sexo" class="barras"></div></article>
-        <article class="panel"><h3>¿Cómo se diagnosticó?</h3><div id="p-dx" class="barras"></div></article>
+        <article class="panel tarjeta-grafico"><header><h3>¿Qué tan grave fue?</h3></header><div id="p-gravedad" class="barras"></div>
+          <div class="lectura"><b>Cómo leerlo:</b> de cada 100 personas con dengue, cuántas tuvieron cada nivel de gravedad. «Con signos de alarma» y «Grave» necesitan atención en un centro de salud.</div></article>
+        <article class="panel tarjeta-grafico"><header><h3>¿Qué edad tenían?</h3></header><div id="p-edad" class="barras"></div>
+          <div class="lectura"><b>Cómo leerlo:</b> la barra más larga es el grupo de edad con más casos. Ojo: los grupos no tienen la misma cantidad de años (30 a 59 abarca 30 años de vida).</div></article>
+        <article class="panel tarjeta-grafico"><header><h3>¿Mujeres u hombres?</h3></header><div id="p-sexo" class="barras"></div>
+          <div class="lectura"><b>Cómo leerlo:</b> el porcentaje de casos en mujeres y en hombres. Si son parecidos, el dengue afecta a ambos por igual.</div></article>
+        <article class="panel tarjeta-grafico"><header><h3>¿Cómo se diagnosticó?</h3></header><div id="p-dx" class="barras"></div>
+          <div class="lectura"><b>Cómo leerlo:</b> «Confirmado» significa que un análisis de laboratorio encontró el virus; «Probable», que hay síntomas pero sin prueba de laboratorio.</div></article>
       </div>
       <p class="nota centrado">El perfil usa el año y los filtros que elegiste en la pestaña Mapa.</p>
     </section>
@@ -309,7 +355,19 @@
             <text x="150" y="44" class="g-texto" style="text-anchor:end">lo normal</text>
           </svg>
           <h3>La línea punteada</h3>
-          <p>Es el <b>promedio de los años anteriores</b>: lo que sería “normal”. Si las barras pasan por encima de la línea, ese año hubo <b>más casos de lo habitual</b>.</p>
+          <p>Es el <b>promedio de los años anteriores</b>: lo que sería “normal”. Si las barras pasan por encima de la línea, hay <b>más casos de lo habitual</b>.</p>
+        </article>
+        <article class="panel guia-item">
+          <svg class="guia-dibujo" viewBox="0 0 160 90" aria-hidden="true">
+            <line x1="10" y1="80" x2="150" y2="80" class="g-eje"/>
+            <rect x="18" y="66" width="14" height="14" rx="2" class="g-barra"/><rect x="38" y="60" width="14" height="20" rx="2" class="g-barra"/>
+            <rect x="58" y="52" width="14" height="28" rx="2" class="g-barra"/><rect x="78" y="40" width="14" height="40" rx="2" class="g-barra"/>
+            <rect x="98" y="28" width="14" height="52" rx="2" class="g-barra"/><rect x="118" y="20" width="14" height="60" rx="2" class="g-barra"/>
+            <path d="M58 44 L122 12" class="g-flecha"/><path d="M124 11 l-9 0 l5 7 z" class="g-punta"/>
+            <text x="52" y="30" class="g-texto" style="fill:#d62839">▲ sube</text>
+          </svg>
+          <h3>La flecha roja o verde</h3>
+          <p>Resume el <b>último mes</b>: <span class="sube">roja hacia arriba</span> si los casos están subiendo, <span class="baja">verde hacia abajo</span> si están bajando. El número dice cuánto cambió.</p>
         </article>
         <article class="panel guia-item">
           <div class="guia-semaforo" aria-hidden="true"><i class="rojo"></i><i class="amarillo"></i><i class="verde"></i><i class="gris"></i></div>

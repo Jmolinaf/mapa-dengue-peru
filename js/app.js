@@ -87,6 +87,7 @@
       const items = opts?.items || [];
       const { ctx, chartArea } = chart;
       for (const n of items) {
+        if (n.opcional && chart.width < 560) continue;
         const el = chart.getDatasetMeta(n.ds || 0).data[n.i];
         if (!el || chart.getDatasetMeta(n.ds || 0).hidden) continue;
         ctx.save();
@@ -101,6 +102,36 @@
         ctx.fillText(n.texto, x, y + h / 2 + .5);
         ctx.restore();
       }
+    }
+  });
+  // Plugin propio: flecha de tendencia sobre las barras (ej. «▲ +121 % en el último mes»)
+  Chart.register({
+    id: 'tendencia',
+    afterDatasetsDraw(chart, _args, o) {
+      if (!o || o.i0 == null) return;
+      const meta = chart.getDatasetMeta(0), a = meta.data[o.i0], b = meta.data[o.i1];
+      if (!a || !b) return;
+      const { ctx, chartArea } = chart;
+      const x0 = a.x, y0 = Math.max(chartArea.top + 30, a.y - 16);
+      const x1 = b.x - 6, y1 = Math.max(chartArea.top + 4, b.y - (chart.width < 560 ? 18 : 60));
+      ctx.save();
+      ctx.strokeStyle = o.color; ctx.fillStyle = o.color; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      const ang = Math.atan2(y1 - y0, x1 - x0), L = 12;
+      ctx.beginPath();
+      ctx.moveTo(x1 + 2 * Math.cos(ang), y1 + 2 * Math.sin(ang));
+      ctx.lineTo(x1 - L * Math.cos(ang - .45), y1 - L * Math.sin(ang - .45));
+      ctx.lineTo(x1 - L * Math.cos(ang + .45), y1 - L * Math.sin(ang + .45));
+      ctx.closePath(); ctx.fill();
+      // Etiqueta junto al inicio de la flecha
+      ctx.font = '800 13px "Plus Jakarta Sans", system-ui, sans-serif';
+      const w = ctx.measureText(o.texto).width + 16, h = 24;
+      let lx = Math.max(chartArea.left, Math.min((x0 + x1) / 2 - w - 6, chartArea.right - w));
+      let ly = Math.max(chartArea.top, (y0 + y1) / 2 - h - 4);
+      ctx.beginPath(); ctx.roundRect(lx, ly, w, h, 8); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(o.texto, lx + 8, ly + h / 2 + .5);
+      ctx.restore();
     }
   });
   const ejeY = () => ({ beginAtZero: true, grace: '12%', ticks: { callback: v => abreviar(v), maxTicksLimit: 6 }, grid: { color: '#f1e9de' }, border: { display: false } });
@@ -179,11 +210,11 @@
     requestAnimationFrame(() => {
       if (v === 'mapa' && E.mapa) {
         E.mapa.invalidateSize();
-        if (!E.ajustados.has('mapa') && E.capaDep) { E.mapa.fitBounds(E.capaDep.getBounds()); E.ajustados.add('mapa'); }
+        if (!E.ajustados.has('mapa') && E.capaDep) { ajustarPeru(E.mapa, E.capaDep); E.ajustados.add('mapa'); }
       }
       if (v === 'inicio' && E.mapaAhora) {
         E.mapaAhora.invalidateSize();
-        if (!E.ajustados.has('ahora')) { E.mapaAhora.fitBounds(E.capaAhora.getBounds()); E.ajustados.add('ahora'); }
+        if (!E.ajustados.has('ahora')) { ajustarPeru(E.mapaAhora, E.capaAhora); E.ajustados.add('ahora'); }
       }
       Object.values(Chart.instances).forEach(c => c.resize());
     });
@@ -194,13 +225,9 @@
   // ---------- Estado de los datos ----------
   function mostrarEstado() {
     const m = E.meta, A = E.actual;
-    const pill = $('#estado-corto');
-    if (E.estado?.revisado) {
-      const d = new Date(E.estado.revisado), hoy = new Date();
-      const mismoDia = d.toDateString() === hoy.toDateString();
-      pill.textContent = mismoDia ? 'Revisado hoy' : `Revisado el ${d.getDate()} de ${MESES[d.getMonth()].slice(0, 3)}`;
-      if (E.estado.resultado === 'failure') $('#estado-pill').classList.add('error');
-    } else pill.textContent = A ? `Semana ${A.semana} de ${A.anio}` : `Datos hasta ${m.ultimoAnio}`;
+    // La cabecera muestra si los casos suben o bajan (lo completa pintarAhora); sin datos del año, la fecha
+    $('#estado-corto').textContent = A ? `Semana ${A.semana} de ${A.anio}` : `Datos hasta ${m.ultimoAnio}`;
+    if (E.estado?.resultado === 'failure') $('#estado-pill').classList.add('error');
 
     const partes = [];
     if (A) partes.push(`Los datos de <b>${A.anio}</b> llegan hasta la <b>semana ${A.semana}</b> (${esc(rangoSemana(A.anio, A.semana))}).`);
@@ -287,9 +314,15 @@
       $('#a-veces-l').textContent = r >= 1 ? 'más que el año pasado' : 'frente al año pasado';
       $('#a-veces-s').textContent = `${ant.anio} a la misma fecha: ${fmt(ant.casosMismaSemana)}`;
     }
+    // Casos por día: los de la última semana completa. Si siguen subiendo, la tarjeta se pone roja y parpadea
     const iSem = Math.max(0, fin - 1);
     $('#a-dia').textContent = fmt(peru.semanas[iSem] / 7);
-    $('#a-dia-s').textContent = `promedio de la semana ${rangoSemana(A.anio, A.semanas[iSem])}`;
+    const subiendo = v !== null && v > 0;
+    $('#cifra-dia').classList.toggle('alerta-viva', subiendo);
+    $('#a-dia-l').innerHTML = `casos nuevos por día` + (v !== null ? `<br><span class="marca-tend">${subiendo ? '▲ siguen subiendo' : '▼ están bajando'}</span>` : '');
+    const diasAnio = Math.round((finSemana(A.anio, A.semana) - inicioSemana(A.anio, 1)) / 864e5) + 1;
+    $('#a-dia-s').textContent = `En todo ${A.anio}, el promedio es de ${fmt(peru.total / diasAnio)} por día`;
+    pintarCabecera(v, A);
     if (A.defunciones != null) {
       $('#a-def').textContent = fmt(A.defunciones);
       $('#a-def-s').textContent = A.defuncionesConfirmadas != null
@@ -298,13 +331,20 @@
 
     // Mapa por departamento: color según los casos del último mes
     const maxRec = Math.max(1, ...[...deps.values()].map(d => d.t.rec));
-    E.mapaAhora = L.map('mapa-ahora', { zoomSnap: 0.25, preferCanvas: true, scrollWheelZoom: false });
-    capaBase(E.mapaAhora);
+    // Solo el Perú: sin el mapa mundial de fondo y sin poder alejarse hacia otros países
+    E.mapaAhora = L.map('mapa-ahora', { zoomSnap: 0.1, preferCanvas: true, scrollWheelZoom: false, attributionControl: false, maxBoundsViscosity: 1 });
+    $('#mapa-ahora').classList.add('mapa-solo');
+    E.mapaAhora.on('click', () => E.mapaAhora.scrollWheelZoom.enable());
+    E.mapaAhora.on('mouseout', () => E.mapaAhora.scrollWheelZoom.disable());
     E.capaAhora = L.geoJSON(gDep, {
       style: f => {
         const d = deps.get(f.properties.FIRST_IDDP);
         const sel = E.ahora.sel === f.properties.FIRST_IDDP;
-        return { fillColor: colorCalor(d && d.t.rec, maxRec) || SIN_CASOS, fillOpacity: .9, color: sel ? TINTA : '#ffffff', weight: sel ? 3 : 1.2 };
+        const crece = d && d.t.v !== null && d.t.v > 10;
+        return {
+          fillColor: colorCalor(d && d.t.rec, maxRec) || SIN_CASOS, fillOpacity: .92,
+          color: sel ? TINTA : crece ? COLORES.rojo : '#ffffff', weight: sel ? 3.5 : crece ? 2 : 1.2
+        };
       },
       onEachFeature: (f, l) => {
         l.bindTooltip(() => {
@@ -320,11 +360,12 @@
         });
       }
     }).addTo(E.mapaAhora);
-    E.mapaAhora.fitBounds(E.capaAhora.getBounds());
-    E.ajustados.add('ahora');
+    E.mapaAhora.setView([-9.2, -75], 5);
+    if (!$('#v-inicio').hidden) { ajustarPeru(E.mapaAhora, E.capaAhora); E.ajustados.add('ahora'); }
     $('#leyenda-ahora').innerHTML = `<b>Casos en el último mes</b>
       <div class="barra-calor" style="background:linear-gradient(90deg,${CALOR.join(',')})"></div>
-      <div class="extremos"><span>Menos</span><span>Más (${fmt(maxRec)})</span></div>`;
+      <div class="extremos"><span>Menos</span><span>Más (${fmt(maxRec)})</span></div>
+      <div class="it"><i style="background:#fff;border:2px solid ${COLORES.rojo}"></i>Borde rojo: los casos suben</div>`;
     $('#ahora-mapa-explica').innerHTML = `cuanto <b>más oscuro</b> el departamento, más casos tuvo en el último mes (${esc(mesTxt)}). Tócalo para ver su curva arriba.`;
 
     pintarRankingAhora();
@@ -335,7 +376,105 @@
     $('#ahora-fuente').innerHTML = `Fuente: informe semanal de dengue del CDC‑MINSA, semana ${A.semana} de ${A.anio}` +
       (fuente ? ` · <a href="${esc(fuente)}" target="_blank" rel="noopener noreferrer">ver el informe oficial (PDF)</a>` : '') +
       `. Esta página lo lee sola cada semana y solo lo publica si los totales cuadran.`;
+    pintarAlerta();
     seleccionarAhora(null);
+    // «Lo normal»: promedio de los 5 años anteriores en las mismas semanas (se carga en segundo plano)
+    const previos = E.meta.anios.map(a => a.anio).filter(a => a < A.anio).slice(-ANIOS_COMPARACION);
+    Promise.all(previos.map(a => cargarAnio(a).catch(() => null))).then(() => {
+      E.ahora.previos = previos.filter(a => E.anios.has(a));
+      seleccionarAhora(E.ahora.sel);
+      pintarAlerta();
+    });
+  }
+
+  // Ajusta un mapa para que el Perú llene el recuadro y no se pueda salir de él
+  function ajustarPeru(mapa, capa) {
+    const b = capa.getBounds();
+    mapa.invalidateSize();
+    mapa.setMinZoom(0);
+    mapa.fitBounds(b, { padding: [6, 6] });
+    mapa.setMaxBounds(b.pad(0.25));
+    mapa.setMinZoom(Math.max(0, mapa.getZoom() - 0.4));
+  }
+
+  // Indicador de la cabecera: ¿suben o bajan los casos? (se ve en todas las pestañas)
+  function pintarCabecera(v, A) {
+    const p = $('#estado-pill');
+    p.classList.remove('sube', 'baja');
+    if (v === null) return;
+    const hasta = fechaLarga(finSemana(A.anio, A.semana));
+    if (v > 5) { p.classList.add('sube'); $('#estado-corto').innerHTML = '▲ <span class="largo">Casos </span>en aumento'; }
+    else if (v < -5) { p.classList.add('baja'); $('#estado-corto').innerHTML = '▼ <span class="largo">Casos </span>en descenso'; }
+    else $('#estado-corto').textContent = '= Casos estables';
+    p.title = `${textoVariacion(v)} en el último mes frente al anterior (datos hasta el ${hasta})`;
+    p.setAttribute('aria-label', `Tendencia: ${p.title}`);
+  }
+
+  // Semanas de un año pasado, sumando todas las categorías (para el Perú o un departamento)
+  function semanasDe(anio, depId) {
+    E.semCache ||= new Map();
+    let c = E.semCache.get(anio);
+    if (!c) {
+      const datos = E.anios.get(anio);
+      if (!datos) return null;
+      c = { peru: new Array(54).fill(0), deps: new Map() };
+      for (const [ub, arr] of Object.entries(datos.d)) {
+        const dep = ub.slice(0, 2);
+        let a = c.deps.get(dep); if (!a) c.deps.set(dep, a = new Array(54).fill(0));
+        for (let i = 0; i < arr.length; i += 3) { c.peru[arr[i]] += arr[i + 2]; a[arr[i]] += arr[i + 2]; }
+      }
+      E.semCache.set(anio, c);
+    }
+    return depId ? (c.deps.get(depId) || new Array(54).fill(0)) : c.peru;
+  }
+
+  function normalAhora(depId) {
+    const prev = E.ahora?.previos;
+    if (!prev?.length) return null;
+    const A = E.actual;
+    const valores = A.semanas.map(w => prev.reduce((acc, a) => acc + (semanasDe(a, depId)?.[w] || 0), 0) / prev.length);
+    return { valores, desde: prev[0], hasta: prev[prev.length - 1] };
+  }
+
+  // Alerta visual: cómo cerró la última semana completa y qué está pasando esta semana
+  function pintarAlerta() {
+    const A = E.actual, Z = E.ahora, s = Z.peru.semanas, n = s.length, fin = Z.fin;
+    if (fin < 2) return;
+    const iU = fin - 1, iA = fin - 2, iHoy = n - 1;
+    let iMax = 0; for (let i = 0; i < fin; i++) if (s[i] > s[iMax]) iMax = i;
+    const sube = s[iU] > s[iA];
+    const caja = $('#alerta-ahora');
+    caja.classList.toggle('baja', !sube);
+    const sem = i => rangoSemana(A.anio, A.semanas[i]);
+    let titulo, cuerpo;
+    if (iMax === iU) {
+      titulo = `⚠ La semana ${sem(iU)} cerró con la cifra más alta del año: ${fmt(s[iU])} casos`;
+    } else if (sube) {
+      titulo = `⚠ Los casos volvieron a subir: la semana ${sem(iU)} cerró con ${fmt(s[iU])} casos`;
+    } else {
+      titulo = `Buena señal: la semana ${sem(iU)} cerró con menos casos (${fmt(s[iU])})`;
+    }
+    cuerpo = `La semana anterior había tenido ${fmt(s[iA])}${sube ? ` (subió ${Math.round((s[iU] - s[iA]) / s[iA] * 100)} %)` : ` (bajó ${Math.round((s[iA] - s[iU]) / s[iA] * 100)} %)`}.`;
+    const normal = normalAhora(null);
+    if (normal && normal.valores[iU] > 0) {
+      const r = s[iU] / normal.valores[iU];
+      if (r >= 1.5) cuerpo += ` Es <b>${veces(r)} veces</b> lo normal para esta época del año.`;
+    }
+    cuerpo += ` La semana siguiente (${sem(iHoy)}) <b>todavía está por cerrar</b> y ya suma ${fmt(s[iHoy])} casos. `;
+    cuerpo += sube || iMax === iU
+      ? '<b>Tomemos precauciones para que la cifra baje:</b>'
+      : '<b>No bajemos la guardia, sigamos con las precauciones:</b>';
+    $('#alerta-titulo').textContent = titulo;
+    $('#alerta-cuerpo').innerHTML = cuerpo;
+    caja.hidden = false;
+  }
+
+  // Mini curva (SVG) con las semanas completas de un departamento
+  function miniCurva(sem, fin, sube) {
+    const pts = sem.slice(0, fin);
+    const max = Math.max(...pts, 1);
+    const coords = pts.map((v, i) => `${(i / Math.max(1, pts.length - 1) * 60 + 2).toFixed(1)},${(22 - v / max * 20).toFixed(1)}`).join(' ');
+    return `<svg class="spark" viewBox="0 0 64 24" aria-hidden="true"><polyline class="${sube ? 'sube' : 'baja'}" points="${coords}"/></svg>`;
   }
 
   function pintarRankingAhora() {
@@ -350,6 +489,7 @@
         <span class="nombre">${esc(d.nombre)}</span>
         <span class="pista"><span style="width:${(d.total / max * 100).toFixed(1)}%"></span></span>
         <span class="num">${fmt(d.total)}</span>
+        ${miniCurva(d.semanas, Z.fin, d.t.v > 0)}
         <span class="tend ${cls}">${textoVariacion(d.t.v)}</span></button>`;
     }).join('');
     cont.querySelectorAll('.fila-barra').forEach(b => b.addEventListener('click', () => seleccionarAhora(b.dataset.id, true)));
@@ -381,39 +521,61 @@
     else t = 'Los casos se mantienen';
     $('#ahora-curva-titulo').textContent = d ? `${d.nombre}: ${t.charAt(0).toLowerCase()}${t.slice(1)}` : t;
 
-    $('#ahora-leyenda').innerHTML = `<span><i style="background:${SERIE}"></i>Casos de cada semana</span><span><i style="background:${SERIE_CLARA}"></i>Semana más reciente (aún incompleta)</span>`;
+    const normal = normalAhora(d ? d.id : null);
+    const nomNormal = normal ? `Lo normal (promedio ${normal.desde}–${normal.hasta})` : '';
+    $('#ahora-leyenda').innerHTML = `<span><i style="background:${SERIE}"></i>Casos de cada semana</span>` +
+      `<span><i style="background:${SERIE_CLARA}"></i>Semana que aún no cierra</span>` +
+      (normal ? `<span><i class="linea"></i>${esc(nomNormal)}</span>` : '') +
+      (serie.t.v !== null ? `<span><i style="background:${serie.t.v > 0 ? COLORES.rojo : COLORES.verde};height:4px"></i>Tendencia del último mes</span>` : '');
     let exp = `cada barra es <b>una semana</b>; cuanto más alta, más personas con dengue. ` +
       `La semana más alta fue ${esc(rangoSemana(A.anio, A.semanas[iPico]))}, con <b>${fmt(s[iPico])} casos</b>. ` +
-      `La última barra se ve más baja porque <b>todavía llegan reportes</b>; no significa que el dengue esté bajando.`;
+      `La <b>flecha</b> muestra hacia dónde van los casos en el último mes. ` +
+      `La última barra (más clara) es la semana que <b>aún no cierra</b>: todavía llegan reportes, por eso se ve más baja.`;
+    if (normal) {
+      const rN = normal.valores[fin - 1] ? s[fin - 1] / normal.valores[fin - 1] : null;
+      exp += ` La <b>línea punteada</b> es lo que sería normal en estas semanas (promedio de ${normal.desde} a ${normal.hasta})` +
+        (rN && rN >= 1.5 ? `: hoy estamos <b>${veces(rN)} veces por encima</b>.` : '.');
+    }
     if (serie.previo) exp += ` Antes de ${mesDeSemana(A.anio, A.semanas[0])} ya se habían reportado ${fmt(serie.previo)} casos en ${esc(lugar)}.`;
     $('#ahora-curva-explica').innerHTML = exp;
 
     const colores = A.semanas.map((_, i) => i === n - 1 ? SERIE_CLARA : SERIE);
-    const notas = [{ i: iPico, texto: 'Semana más alta' }];
-    if (n - 1 !== iPico) notas.push({ i: n - 1, texto: 'Aún incompleta', fondo: '#efe3f5', color: SERIE });
+    const notas = [{ i: iPico, texto: 'Semana más alta', opcional: iPico === fin - 1 }];
+    if (n - 1 !== iPico) notas.push({ i: n - 1, texto: 'Aún no cierra', fondo: '#efe3f5', color: SERIE });
+    const tend = serie.t.v !== null && fin >= 5 && isFinite(serie.t.v)
+      ? { i0: fin - 4, i1: fin - 1, texto: `${serie.t.v > 0 ? '▲ +' : '▼ '}${Math.round(serie.t.v)} % en el último mes`, color: serie.t.v > 0 ? COLORES.rojo : COLORES.verde }
+      : null;
+    const sets = [
+      { type: 'bar', label: 'Casos', data: s, backgroundColor: colores, borderRadius: 5, borderSkipped: 'start', maxBarThickness: 46, order: 2 },
+      { type: 'line', label: nomNormal, data: normal ? normal.valores.map(x => Math.round(x)) : [], borderColor: REFERENCIA, borderWidth: 2.5, borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, tension: .35, order: 1, hidden: !normal }
+    ];
     if (!E.grafAhora) {
       E.grafAhora = new Chart($('#g-ahora'), {
-        type: 'bar',
-        data: { labels: A.semanas, datasets: [{ label: 'Casos', data: s, backgroundColor: colores, borderRadius: 5, borderSkipped: 'start', maxBarThickness: 46 }] },
+        data: { labels: A.semanas, datasets: sets },
         options: {
           responsive: true, maintainAspectRatio: false, animation: { duration: 350 },
+          interaction: { mode: 'index', intersect: false },
           layout: { padding: { top: 8 } },
           plugins: {
-            legend: { display: false }, notas: { items: notas },
+            legend: { display: false }, notas: { items: notas }, tendencia: tend,
             tooltip: { callbacks: {
               title: i => `Semana ${rangoSemana(A.anio, +i[0].label)}`,
-              label: i => `${fmt(i.raw)} casos${i.dataIndex === n - 1 ? ' (aún llegan reportes)' : ''}`
+              label: i => i.datasetIndex === 0
+                ? `${fmt(i.raw)} casos${i.dataIndex === n - 1 ? ' (aún llegan reportes)' : ''}`
+                : `Lo normal: ${fmt(i.raw)}`
             } }
           },
           scales: {
             x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: tickMes(A.anio, A.semanas), font: { weight: '600' } }, border: { color: '#e8dccb' } },
-            y: ejeY()
+            y: { ...ejeY(), grace: '38%' }
           }
         }
       });
     } else {
       E.grafAhora.data.datasets[0].data = s;
+      Object.assign(E.grafAhora.data.datasets[1], { data: sets[1].data, label: nomNormal, hidden: !normal });
       E.grafAhora.options.plugins.notas.items = notas;
+      E.grafAhora.options.plugins.tendencia = tend;
       E.grafAhora.update();
     }
     if (subirAlGrafico) $('#g-ahora').closest('.tarjeta-grafico').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1067,6 +1229,31 @@
     paso();
     E.play = setInterval(paso, 600);
   }
+
+  // Intro del zancudo: solo la primera vez en cada visita
+  try {
+    if (sessionStorage.getItem('introVista')) $('#intro')?.remove();
+    else { sessionStorage.setItem('introVista', '1'); setTimeout(() => $('#intro')?.remove(), 1600); }
+  } catch { setTimeout(() => $('#intro')?.remove(), 1600); }
+
+  // Botón «i» en la esquina de cada gráfico: muestra u oculta su explicación
+  $$('.tarjeta-grafico').forEach((card, k) => {
+    const lect = card.querySelector('.lectura');
+    if (!lect) return;
+    lect.id ||= `lectura-${k}`;
+    lect.hidden = true;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'info'; b.textContent = 'i';
+    b.setAttribute('aria-label', '¿Cómo leer este gráfico?');
+    b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-controls', lect.id);
+    b.title = '¿Cómo leer este gráfico?';
+    b.addEventListener('click', () => {
+      lect.hidden = !lect.hidden;
+      b.setAttribute('aria-expanded', String(!lect.hidden));
+    });
+    card.prepend(b);
+  });
 
   // Muestra la vista correcta desde el primer momento (antes de que terminen de cargar los datos)
   for (const s of $$('.vista')) s.hidden = s.dataset.vista !== vistaDeHash();
