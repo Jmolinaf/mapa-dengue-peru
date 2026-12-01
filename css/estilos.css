@@ -408,31 +408,44 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--chicha); }
 /* =========================================================
    Intro, tendencia y alertas
    ========================================================= */
-/* Intro de 1 segundo con un zancudo volando (se oculta sola con CSS) */
+/* Intro (unos 5 segundos): el zancudo vuela, luego aparece el propósito de la página.
+   Se oculta sola con CSS aunque falle el JavaScript; tocarla la cierra antes. */
 .intro {
-  position: fixed; inset: 0; z-index: 5000; background: var(--arena);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  animation: intro-salir .35s ease 1.05s forwards; pointer-events: none;
+  position: fixed; inset: 0; z-index: 5000; background: var(--arena); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 24px; text-align: center;
+  animation: intro-salir .5s ease 5s forwards;
 }
-.intro-vuelo { width: 210px; animation: vuelo 1.1s cubic-bezier(.45,.05,.4,1) forwards; }
+.intro.cerrando { animation: intro-salir .35s ease forwards; }
+.intro-vuelo { width: 210px; animation: vuelo 2.6s cubic-bezier(.45,.05,.4,1) forwards; }
 .zancudo { width: 100%; overflow: visible; }
 .zancudo .torax, .zancudo .cabeza, .zancudo .abdomen { fill: #2a1b17; }
 .zancudo .rayas { stroke: #fff; stroke-width: 1.8; fill: none; stroke-linecap: round; }
 .zancudo .patas, .zancudo .pico, .zancudo .antena { stroke: #2a1b17; stroke-width: 1.6; fill: none; stroke-linecap: round; }
-.zancudo .patas path { stroke-dasharray: none; }
 .zancudo .ala { fill: rgba(120, 150, 170, .35); stroke: rgba(42, 27, 23, .35); stroke-width: .8; }
 .zancudo .alas { transform-origin: 60px 34px; animation: aleteo .07s linear infinite alternate; }
-.intro-titulo { font-family: var(--f-titulo); font-weight: 800; font-size: 26px; color: var(--granate); margin: 0; opacity: 0; animation: aparecer-titulo .4s ease .35s forwards; }
+.intro-titulo, .intro-proposito, .intro-llamado, .intro-saltar { opacity: 0; margin: 0; animation: aparecer-texto .6s ease forwards; }
+.intro-titulo { font-family: var(--f-titulo); font-weight: 800; font-size: clamp(26px, 5vw, 36px); color: var(--granate); animation-delay: .6s; }
+.intro-proposito { max-width: 520px; font-size: clamp(16px, 2.6vw, 19px); color: var(--tinta); animation-delay: 1.5s; }
+.intro-proposito b { color: var(--rojo-peru); }
+.intro-llamado { font-family: var(--f-titulo); font-weight: 700; font-size: clamp(17px, 2.8vw, 21px); color: var(--chicha); animation-delay: 2.7s; }
+.intro-saltar { position: absolute; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); font-size: 13px; color: var(--tinta-2); animation-delay: 1.2s; }
 @keyframes vuelo {
-  0% { transform: translate(-45vw, 30px) rotate(-6deg); }
-  30% { transform: translate(-14vw, -24px) rotate(4deg); }
-  60% { transform: translate(8vw, 12px) rotate(-4deg); }
+  0% { transform: translate(-48vw, 40px) rotate(-8deg); }
+  20% { transform: translate(-22vw, -40px) rotate(6deg); }
+  40% { transform: translate(14vw, 20px) rotate(-5deg); }
+  60% { transform: translate(26vw, -30px) rotate(8deg); }
+  80% { transform: translate(-6vw, -10px) rotate(-4deg); }
   100% { transform: translate(0, 0) rotate(0); }
 }
 @keyframes aleteo { from { transform: scaleY(1); } to { transform: scaleY(.25); } }
-@keyframes aparecer-titulo { to { opacity: 1; } }
+@keyframes aparecer-texto { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes intro-salir { to { opacity: 0; visibility: hidden; } }
-@media (prefers-reduced-motion: reduce) { .intro { display: none; } }
+/* Con «reducir movimiento»: el zancudo no vuela, pero el mensaje se muestra igual */
+@media (prefers-reduced-motion: reduce) {
+  .intro-vuelo, .zancudo .alas { animation: none; }
+  .intro-titulo, .intro-proposito, .intro-llamado, .intro-saltar { animation: none; opacity: 1; }
+}
 
 /* Indicador de tendencia en la cabecera (visible en todas las pestañas) */
 @media (max-width: 420px) { .estado-pill .largo { display: none; } }
@@ -496,6 +509,7 @@ a.estado-pill { color: #fff; text-decoration: none; }
 @keyframes desplegar { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
 .aviso-chico { margin: 0 0 16px; font-size: 14px; padding: 10px 14px; }
+.incompleta { display: block; margin-top: 6px; font-size: 13px; color: #6b4e00; background: #fff4d6; border-radius: 8px; padding: 6px 10px; }
 fieldset:disabled { opacity: .45; }
 .segmentado button:disabled { opacity: .4; cursor: not-allowed; }
 

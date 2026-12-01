@@ -378,6 +378,8 @@
       (fuente ? ` · <a href="${esc(fuente)}" target="_blank" rel="noopener noreferrer">ver el informe oficial (PDF)</a>` : '') +
       `. Esta página lo lee sola cada semana y solo lo publica si los totales cuadran.`;
     pintarAlerta();
+    $('#aviso-incompleta').innerHTML = avisoIncompleta();
+    $('#aviso-incompleta').hidden = false;
     seleccionarAhora(null);
     // «Lo normal»: promedio de los 5 años anteriores en las mismas semanas (se carga en segundo plano)
     const previos = E.meta.anios.map(a => a.anio).filter(a => a < A.anio).slice(-ANIOS_COMPARACION);
@@ -386,6 +388,15 @@
       seleccionarAhora(E.ahora.sel);
       pintarAlerta();
     });
+  }
+
+  // Aviso: la última semana del informe todavía está incompleta y el MINSA la irá completando
+  function avisoIncompleta() {
+    const A = E.actual;
+    if (!A) return '';
+    return `<b>⏳ Semana incompleta:</b> los casos de la semana ${esc(rangoSemana(A.anio, A.semana))} todavía están llegando. ` +
+      `El MINSA la irá completando en sus próximos informes, así que esa cifra va a subir. ` +
+      `Por eso las tendencias de esta página se calculan solo con <b>semanas completas</b>.`;
   }
 
   // Ajusta un mapa para que el Perú llene el recuadro y no se pueda salir de él
@@ -661,6 +672,8 @@
     const enCurso = esEnCurso();
     if (enCurso) await cargarAnio(E.meta.ultimoAnio).catch(() => null); // para comparar con el año pasado
     $('#nota-en-curso').hidden = !enCurso;
+    if (enCurso) $('#nota-en-curso').innerHTML = avisoIncompleta() +
+      ' El informe trae los casos <b>por región</b> (sin distritos, diagnóstico ni gravedad), por eso este año se ve por regiones. Incluye una <b>estimación</b> de las próximas semanas y la comparación con el año pasado.';
     $('#f-dx').disabled = $('#f-forma').disabled = enCurso;
     $('[data-nivel="distrito"]').disabled = enCurso;
     if (enCurso && E.f.nivel !== 'departamento') { E.nivelAntes = E.f.nivel; cambiarNivel('departamento', false); }
@@ -681,7 +694,9 @@
     const curva = new Array(54).fill(0);
     let graves = 0;
     const nuevo = () => ({ casos: 0, rec: 0, prev: 0, sem: new Array(54).fill(0) });
-    const r0 = f.hasta - 3, p0 = f.hasta - 7;
+    // En el año en curso, la última semana todavía está incompleta: la tendencia usa solo semanas completas
+    const hT = datos?.enCurso ? Math.min(f.hasta, datos.semanaMax - 1) : f.hasta;
+    const r0 = hT - 3, p0 = hT - 7;
     for (const [ub, arr] of Object.entries(datos?.d || {})) {
       const depId = ub.slice(0, 2);
       let a = null, b = null;
@@ -693,7 +708,7 @@
         const dentro = s >= f.desde && s <= f.hasta;
         if (!f.dep || depId === f.dep) { curva[s] += n; if (dentro && c % NF >= 1) graves += n; }
         if (dentro) { a.casos += n; b.casos += n; }
-        if (s >= r0 && s <= f.hasta) { a.rec += n; b.rec += n; }
+        if (s >= r0 && s <= hT) { a.rec += n; b.rec += n; }
         if (s >= p0 && s < r0) { a.prev += n; b.prev += n; }
       }
     }
@@ -843,6 +858,7 @@
     $('#k-grave-l').textContent = enCurso ? 'gravedad: aún sin datos en el informe' : 'con signos de alarma o graves';
     $('#k-grave-pct').textContent = !enCurso && total ? ` (${pct(E.calc.graves, total)} %)` : '';
     const v = variacion({ rec, prev });
+    $('#k-tend-l').textContent = esEnCurso() ? 'último mes completo vs anterior' : 'último mes vs mes anterior';
     const k = $('#k-tend');
     k.textContent = textoVariacion(v);
     k.className = v === null ? '' : v > 0 ? 'sube' : 'baja';
@@ -1090,9 +1106,11 @@
     }
     let frase = `${esc(periodo)} se reportaron <b>${fmt(x.casos)} casos</b>.`;
     if (x.rec || x.prev) {
-      frase += v === Infinity ? ' En el último mes aparecieron casos nuevos, cuando antes no había.' :
-        v > 0 ? ` En el último mes los casos <b class="sube">subieron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` :
-        v < 0 ? ` En el último mes los casos <b class="baja">bajaron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` : ' En el último mes se mantuvieron igual.';
+      const um = esEnCurso() ? 'En el último mes completo' : 'En el último mes';
+      frase += v === Infinity ? ` ${um} aparecieron casos nuevos, cuando antes no había.` :
+        v > 0 ? ` ${um} los casos <b class="sube">subieron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` :
+        v < 0 ? ` ${um} los casos <b class="baja">bajaron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` : ` ${um} se mantuvieron igual.`;
+      if (esEnCurso() && E.f.hasta >= semanaMaxima()) frase += ` <span class="incompleta">Incluye la semana ${esc(rangoSemana(E.f.anio, semanaMaxima()))}, que aún está incompleta.</span>`;
     }
     $('#detalle').innerHTML = `
       <div class="lugar">${esc(nombre)}</div><div class="ruta">${esc(ruta)}</div>
@@ -1292,7 +1310,7 @@
   }
 
   function ultimas4() {
-    const h = semanaMaxima();
+    const h = esEnCurso() ? semanaMaxima() - 1 : semanaMaxima();
     E.f.hasta = h; E.f.desde = Math.max(1, h - 3);
     $('#f-sem-desde').value = E.f.desde; $('#f-sem-hasta').value = E.f.hasta;
     actualizar();
@@ -1436,8 +1454,17 @@
   // Intro del zancudo: solo la primera vez en cada visita
   try {
     if (sessionStorage.getItem('introVista')) $('#intro')?.remove();
-    else { sessionStorage.setItem('introVista', '1'); setTimeout(() => $('#intro')?.remove(), 1600); }
-  } catch { setTimeout(() => $('#intro')?.remove(), 1600); }
+    else { sessionStorage.setItem('introVista', '1'); setTimeout(() => $('#intro')?.remove(), 5600); }
+  } catch { setTimeout(() => $('#intro')?.remove(), 5600); }
+  // Tocar la intro (o pulsar una tecla) la cierra antes
+  const cerrarIntro = () => {
+    const i = $('#intro');
+    if (!i) return;
+    i.classList.add('cerrando');
+    setTimeout(() => i.remove(), 380);
+  };
+  $('#intro')?.addEventListener('click', cerrarIntro);
+  document.addEventListener('keydown', cerrarIntro, { once: true });
 
   // Botón «i» en la esquina de cada gráfico: muestra u oculta su explicación
   $$('.tarjeta-grafico').forEach((card, k) => {
