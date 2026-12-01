@@ -1080,9 +1080,15 @@
       ruta = d ? `${titulo(d.prov)}, ${titulo(d.dep)}` : '';
     } else { nombre = nombreDep(id); ruta = 'Región'; }
     const s = semaforo(x, nivel), v = variacion(x);
-    const periodo = E.f.desde === 1 && E.f.hasta >= semanaMaxima() ? `todo ${E.f.anio}` :
-      `${E.f.anio}, ${rangoSemana(E.f.anio, E.f.desde).split(' al ')[0]} al ${fechaLarga(finSemana(E.f.anio, E.f.hasta))}`;
-    let frase = `En ${esc(periodo)} se reportaron <b>${fmt(x.casos)} casos</b>.`;
+    // Periodo en palabras, con el mes de inicio y de fin (ej. «Del 25 de octubre al 21 de noviembre de 2026»)
+    let periodo;
+    if (E.f.desde === 1 && E.f.hasta >= semanaMaxima()) periodo = esEnCurso() ? `En lo que va de ${E.f.anio}` : `En todo ${E.f.anio}`;
+    else {
+      const ini = inicioSemana(E.f.anio, E.f.desde), fin = finSemana(E.f.anio, E.f.hasta);
+      const iniTxt = ini.getUTCMonth() === fin.getUTCMonth() ? `${ini.getUTCDate()}` : `${ini.getUTCDate()} de ${MESES[ini.getUTCMonth()]}`;
+      periodo = `Del ${iniTxt} al ${fin.getUTCDate()} de ${MESES[fin.getUTCMonth()]} de ${E.f.anio}`;
+    }
+    let frase = `${esc(periodo)} se reportaron <b>${fmt(x.casos)} casos</b>.`;
     if (x.rec || x.prev) {
       frase += v === Infinity ? ' En el último mes aparecieron casos nuevos, cuando antes no había.' :
         v > 0 ? ` En el último mes los casos <b class="sube">subieron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` :
@@ -1099,13 +1105,14 @@
     const semanas = Array.from({ length: hasta - desdeSem + 1 }, (_, i) => i + desdeSem);
     E.mini = new Chart($('#g-mini'), {
       type: 'line',
-      data: { labels: semanas, datasets: [{ data: x.sem.slice(1, hasta + 1), borderColor: SERIE, borderWidth: 2.5, backgroundColor: 'rgba(110,51,144,.14)', fill: true, pointRadius: 0, pointHoverRadius: 5, tension: .35 }] },
+      // Los datos empiezan en la misma semana que las etiquetas (en 2026, la semana 31)
+      data: { labels: semanas, datasets: [{ data: x.sem.slice(desdeSem, hasta + 1), borderColor: SERIE, borderWidth: 2.5, backgroundColor: 'rgba(110,51,144,.14)', fill: true, pointRadius: 0, pointHoverRadius: 5, tension: .35 }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         interaction: { mode: 'index', intersect: false },
         plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Semana ${rangoSemana(E.f.anio, +i[0].label)}`, label: i => `${fmt(i.raw)} casos` } } },
         scales: {
-          x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: (v, i) => { const t = tickMes(E.f.anio, semanas)(v, i); return ['Ene', 'Abr', 'Jul', 'Oct'].includes(t) ? t : ''; } } },
+          x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: (v, i) => { const t = tickMes(E.f.anio, semanas)(v, i); return esEnCurso() || ['Ene', 'Abr', 'Jul', 'Oct'].includes(t) ? t : ''; } } },
           y: { beginAtZero: true, ticks: { maxTicksLimit: 3, callback: v => abreviar(v) }, border: { display: false }, grid: { color: '#f1e9de' } }
         }
       }
