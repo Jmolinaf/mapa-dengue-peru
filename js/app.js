@@ -89,12 +89,13 @@
       for (const n of items) {
         if (n.opcional && chart.width < 560) continue;
         const el = chart.getDatasetMeta(n.ds || 0).data[n.i];
-        if (!el || chart.getDatasetMeta(n.ds || 0).hidden) continue;
+        if (!el || !isFinite(el.y) || chart.getDatasetMeta(n.ds || 0).hidden) continue;
         ctx.save();
         ctx.font = '700 12px "Plus Jakarta Sans", system-ui, sans-serif';
         const w = ctx.measureText(n.texto).width + 14, h = 22;
         let x = Math.min(Math.max(el.x, chartArea.left + w / 2), chartArea.right - w / 2);
-        let y = Math.max(el.y - 12 - h, chartArea.top - 4);
+        const yBase = n.valor != null ? chart.scales.y.getPixelForValue(n.valor) : el.y;
+        let y = Math.max(yBase - (n.valor != null ? 20 : 12) - h, chartArea.top - 4);
         ctx.fillStyle = n.fondo || TINTA;
         ctx.beginPath(); ctx.roundRect(x - w / 2, y, w, h, 7); ctx.fill();
         ctx.fillStyle = n.color || '#fff';
@@ -156,10 +157,10 @@
     E.capaDist.addTo(E.mapa);
     llenarSelectores();
     conectarControles();
-    await elegirAnio(meta.ultimoAnio);
+    await elegirAnio(anioEnCurso() || meta.ultimoAnio);
     $('#cargando').hidden = true;
     pintarHistoria();
-    irA(vistaDeHash(), false);
+    irA('inicio', false);
     precargarComparacion(meta.ultimoAnio).then(() => { pintarCurva(); pintarResumen(); });
     // Cuando cargan las fuentes de Google, se redibujan los gráficos con la tipografía correcta
     document.fonts?.ready.then(() => Object.values(Chart.instances).forEach(c => c.update('none')));
@@ -586,6 +587,7 @@
   // ======================================================================
   function llenarSelectores() {
     const selA = $('#f-anio');
+    if (anioEnCurso()) selA.add(new Option(`${E.actual.anio} (en curso)`, E.actual.anio));
     [...E.meta.anios].reverse().forEach(a => selA.add(new Option(a.anio, a.anio)));
     const selDep = $('#f-dep');
     [...E.deps.entries()].sort((a, b) => a[1].localeCompare(b[1])).forEach(([id, nom]) => selDep.add(new Option(titulo(nom), id)));
@@ -611,8 +613,34 @@
     casillas($('#f-forma'), E.meta.categorias.formas, 'forma');
   }
 
+  // Año en curso: el informe del CDC solo trae datos por región (departamento)
+  const anioEnCurso = () => (E.actual && E.actual.anio > E.meta.ultimoAnio) ? E.actual.anio : null;
+  const esEnCurso = () => E.f.anio === anioEnCurso();
+
+  function idDeDepartamento(nombre) {
+    const n = norm(nombre);
+    for (const [id, nom] of E.deps) if (norm(nom) === n) return id;
+    return null;
+  }
+
+  // Convierte el informe del CDC al mismo formato que los años del MINSA, con una «región» por departamento
+  function anioDesdeInforme() {
+    const A = E.actual;
+    const d = {}, previo = {};
+    for (const [nom, v] of Object.entries(A.deps)) {
+      const id = idDeDepartamento(nom);
+      if (!id) continue;
+      const arr = [];
+      v.semanas.forEach((n, i) => { if (n) arr.push(A.semanas[i], 0, n); });
+      d[`${id}0000`] = arr;
+      if (v.previo) previo[id] = v.previo;
+    }
+    return { anio: A.anio, semanaMax: A.semana, casos: A.peru.total, d, previo, previoHasta: A.previoHasta || 0, primeraSemana: A.semanas[0], perfil: null, enCurso: true };
+  }
+
   async function cargarAnio(anio) {
     if (E.anios.has(anio)) return E.anios.get(anio);
+    if (anio === anioEnCurso()) { const d = anioDesdeInforme(); E.anios.set(anio, d); return d; }
     if (!E.meta.anios.some(a => a.anio === anio)) return null;
     const d = await leerJSON(`data/anios/${anio}.json`);
     E.anios.set(anio, d);
@@ -629,6 +657,14 @@
     E.f.anio = anio;
     $('#f-anio').value = anio;
     await cargarAnio(anio);
+    // En el año en curso: solo regiones, sin filtros de diagnóstico ni gravedad
+    const enCurso = esEnCurso();
+    if (enCurso) await cargarAnio(E.meta.ultimoAnio).catch(() => null); // para comparar con el año pasado
+    $('#nota-en-curso').hidden = !enCurso;
+    $('#f-dx').disabled = $('#f-forma').disabled = enCurso;
+    $('[data-nivel="distrito"]').disabled = enCurso;
+    if (enCurso && E.f.nivel !== 'departamento') { E.nivelAntes = E.f.nivel; cambiarNivel('departamento', false); }
+    else if (!enCurso && E.nivelAntes) { cambiarNivel(E.nivelAntes, false); E.nivelAntes = null; }
     anioCompleto(false);
     actualizar();
     pintarResumen();
@@ -636,7 +672,7 @@
     precargarComparacion(anio).then(() => { if (E.f.anio === anio) { pintarCurva(); pintarResumen(); } });
   }
 
-  const pasaFiltro = c => E.f.dx.has(Math.floor(c / NF)) && E.f.forma.has(c % NF);
+  const pasaFiltro = c => esEnCurso() || (E.f.dx.has(Math.floor(c / NF)) && E.f.forma.has(c % NF));
   const semanaMaxima = () => E.anios.get(E.f.anio)?.semanaMax || 52;
 
   function calcular() {
@@ -659,6 +695,15 @@
         if (dentro) { a.casos += n; b.casos += n; }
         if (s >= r0 && s <= f.hasta) { a.rec += n; b.rec += n; }
         if (s >= p0 && s < r0) { a.prev += n; b.prev += n; }
+      }
+    }
+    // Año en curso: las semanas 1 a N vienen sumadas en un solo número por región
+    if (datos?.previo && f.desde <= 1 && f.hasta >= datos.previoHasta) {
+      for (const [depId, n] of Object.entries(datos.previo)) {
+        const ub = `${depId}0000`;
+        const a = dist.get(ub) || nuevo(); dist.set(ub, a);
+        const b = dep.get(depId) || nuevo(); dep.set(depId, b);
+        a.casos += n; b.casos += n;
       }
     }
     E.calc = { dist, dep, curva, graves };
@@ -786,20 +831,74 @@
       if (E.f.dep && u.slice(0, 2) !== E.f.dep) continue;
       total += x.casos; rec += x.rec; prev += x.prev;
       if (x.casos > 0) conCasos++;
-      if (semaforo(x, 'distrito') === 'rojo') rojos++;
+      if (semaforo(x, esEnCurso() ? 'departamento' : 'distrito') === 'rojo') rojos++;
     }
+    const enCurso = esEnCurso();
     $('#k-total').textContent = fmt(total);
     $('#k-dist').textContent = fmt(conCasos);
+    $('#k-dist-l').textContent = enCurso ? 'regiones con casos' : 'distritos con casos';
     $('#k-rojo').textContent = fmt(rojos);
-    $('#k-grave').textContent = fmt(E.calc.graves);
-    $('#k-grave-pct').textContent = total ? ` (${pct(E.calc.graves, total)} %)` : '';
+    $('#k-rojo-l').textContent = enCurso ? 'regiones en rojo' : 'distritos en rojo';
+    $('#k-grave').textContent = enCurso ? '–' : fmt(E.calc.graves);
+    $('#k-grave-l').textContent = enCurso ? 'gravedad: aún sin datos en el informe' : 'con signos de alarma o graves';
+    $('#k-grave-pct').textContent = !enCurso && total ? ` (${pct(E.calc.graves, total)} %)` : '';
     const v = variacion({ rec, prev });
     const k = $('#k-tend');
     k.textContent = textoVariacion(v);
     k.className = v === null ? '' : v > 0 ? 'sube' : 'baja';
   }
 
+  // En pantallas angostas, el eje muestra un mes sí y otro no para que no se pisen
+  function tickMesCompacto(anio, getLabels) {
+    return function (v, i) {
+      const t = tickMes(anio, getLabels())(v, i);
+      return t && this.chart.width < 520 && MESES_CORTOS.indexOf(t) % 2 ? '' : t;
+    };
+  }
+
+  // Relleno rayado para las barras estimadas
+  function rayado(color) {
+    const c = document.createElement('canvas'); c.width = c.height = 8;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgba(214,40,57,.12)'; x.fillRect(0, 0, 8, 8);
+    x.strokeStyle = color; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(-2, 10); x.lineTo(10, -2); x.moveTo(-2, 2); x.lineTo(2, -2); x.moveTo(6, 10); x.lineTo(10, 6); x.stroke();
+    return x.createPattern(c, 'repeat');
+  }
+
+  // Estimación sencilla: cómo podría cerrar la semana en curso y la siguiente,
+  // según el ritmo de crecimiento de las 3 últimas semanas completas (con su margen)
+  function estimar(s) {
+    const n = s.length, base = s[n - 2];
+    const ratios = [];
+    for (let k = n - 4; k <= n - 2; k++) if (k > 0 && s[k - 1] > 0) ratios.push(Math.min(2, Math.max(.5, s[k] / s[k - 1])));
+    if (ratios.length < 2 || !base) return null;
+    const g = Math.exp(ratios.reduce((a, r) => a + Math.log(r), 0) / ratios.length);
+    const lo = Math.min(...ratios), hi = Math.max(...ratios), hoy = s[n - 1];
+    const cierre = Math.max(hoy, base * g), cierreLo = Math.max(hoy, base * lo), cierreHi = Math.max(hoy, base * hi);
+    return { g, cierre, cierreLo, cierreHi, sig: cierre * g, sigLo: cierreLo * lo, sigHi: cierreHi * hi };
+  }
+
+  // Plugin propio: «bigotes» con el margen de la estimación
+  Chart.register({
+    id: 'rangos',
+    afterDatasetsDraw(chart, _a, o) {
+      const items = o?.items || [];
+      const { ctx } = chart, y = chart.scales.y;
+      for (const r of items) {
+        const el = chart.getDatasetMeta(0).data[r.i] || chart.getDatasetMeta(1).data[r.i];
+        if (!el) continue;
+        const yLo = y.getPixelForValue(r.lo), yHi = y.getPixelForValue(r.hi), w = 7;
+        ctx.save(); ctx.strokeStyle = COLORES.rojo; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(el.x, yLo); ctx.lineTo(el.x, yHi);
+        ctx.moveTo(el.x - w, yLo); ctx.lineTo(el.x + w, yLo); ctx.moveTo(el.x - w, yHi); ctx.lineTo(el.x + w, yHi);
+        ctx.stroke(); ctx.restore();
+      }
+    }
+  });
+
   function pintarCurva() {
+    if (esEnCurso()) return pintarCurvaEnCurso();
     const c = E.calc.curva, max = Math.max(semanaMaxima(), E.f.hasta);
     const prom = promedioPrevio();
     const semanas = [], datos = [], colores = [], ref = [];
@@ -815,7 +914,6 @@
     const totalAnio = c.reduce((a, b) => a + b, 0);
     let vProm = null;
     if (prom) { const tp = prom.valores.reduce((a, b) => a + b, 0); vProm = tp ? (totalAnio - tp) / tp * 100 : null; }
-    // Título con la conclusión
     $('#titulo-curva').textContent = vProm !== null && isFinite(vProm) && Math.abs(vProm) >= 10
       ? `En ${E.f.anio} hubo ${Math.abs(Math.round(vProm))} % ${vProm > 0 ? 'más' : 'menos'} casos de lo normal`
       : pico ? `El momento más difícil de ${E.f.anio} fue en ${mesDeSemana(E.f.anio, pico)}` : `Casos por semana en ${E.f.anio}`;
@@ -827,48 +925,128 @@
     let txt = `cada barra es <b>una semana</b> de ${E.f.anio} en ${esc(lugar)}.`;
     if (pico) txt += ` La semana con más casos fue ${esc(rangoSemana(E.f.anio, pico))}, con <b>${fmt(c[pico])}</b>.`;
     if (prom) txt += ` La <b>línea punteada</b> es lo “normal” (el promedio de los años anteriores): si las barras la superan, hubo más casos de lo habitual.`;
+    txt += ` La estimación de las próximas semanas solo aparece en el año en curso.`;
     $('#explica-curva').innerHTML = txt;
 
-    const notas = pico ? [{ i: pico - 1, texto: 'Pico' }] : [];
-    const sets = [
-      { type: 'bar', label: `Casos ${E.f.anio}`, data: datos, backgroundColor: colores, borderRadius: 4, borderSkipped: 'start', order: 2 },
-      { type: 'line', label: nombreProm, data: ref, borderColor: REFERENCIA, borderWidth: 2.5, borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, tension: .35, order: 1, hidden: !prom }
-    ];
-    if (!E.graf) {
-      E.graf = new Chart($('#g-semanas'), {
-        data: { labels: semanas, datasets: sets },
-        options: {
-          responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
-          interaction: { mode: 'index', intersect: false },
-          layout: { padding: { top: 8 } },
-          plugins: {
-            legend: { display: false }, notas: { items: notas },
-            tooltip: { callbacks: {
-              title: i => `Semana ${rangoSemana(E.f.anio, +i[0].label)}`,
-              label: i => i.raw == null ? null : i.datasetIndex === 0 ? `${fmt(i.raw)} casos` : `Lo normal: ${fmt(i.raw)}`
-            } }
-          },
-          scales: {
-            x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: (v, i) => tickMes(E.f.anio, E.graf ? E.graf.data.labels : semanas)(v, i), font: { weight: '600' } }, border: { color: '#e8dccb' } },
-            y: ejeY()
-          },
-          onClick: (_, el) => {
-            if (!el.length) return;
-            detenerAnimacion();
-            const s = el[0].index + 1;
-            E.f.desde = E.f.hasta = s;
-            $('#f-sem-desde').value = s; $('#f-sem-hasta').value = s;
-            actualizar();
-          }
-        }
-      });
-    } else {
-      E.graf.data.labels = semanas;
-      Object.assign(E.graf.data.datasets[0], { data: datos, label: sets[0].label, backgroundColor: colores });
-      Object.assign(E.graf.data.datasets[1], { data: ref, label: nombreProm, hidden: !prom });
-      E.graf.options.plugins.notas.items = notas;
-      E.graf.update();
+    E.graf?.destroy();
+    E.graf = new Chart($('#g-semanas'), {
+      data: {
+        labels: semanas, datasets: [
+          { type: 'bar', label: `Casos ${E.f.anio}`, data: datos, backgroundColor: colores, borderRadius: 4, borderSkipped: 'start', order: 2 },
+          { type: 'line', label: nombreProm, data: ref, borderColor: REFERENCIA, borderWidth: 2.5, borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, tension: .35, order: 1, hidden: !prom }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: E.play ? false : { duration: 300 },
+        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { top: 8 } },
+        plugins: {
+          legend: { display: false }, notas: { items: pico ? [{ i: pico - 1, texto: 'Pico' }] : [] },
+          tooltip: { callbacks: {
+            title: i => `Semana ${rangoSemana(E.f.anio, +i[0].label)}`,
+            label: i => i.raw == null ? null : i.datasetIndex === 0 ? `${fmt(i.raw)} casos` : `Lo normal: ${fmt(i.raw)}`
+          } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: tickMesCompacto(E.f.anio, () => semanas), font: { weight: '600' } }, border: { color: '#e8dccb' } },
+          y: ejeY()
+        },
+        onClick: (_, el) => elegirSemana(el, semanas)
+      }
+    });
+  }
+
+  function elegirSemana(el, semanas) {
+    if (!el.length) return;
+    const s = semanas[el[0].index];
+    if (!s || s > semanaMaxima()) return;
+    detenerAnimacion();
+    E.f.desde = E.f.hasta = s;
+    $('#f-sem-desde').value = s; $('#f-sem-hasta').value = s;
+    actualizar();
+  }
+
+  // Año en curso: semanas reportadas + estimación de cierre + el año pasado en las mismas semanas
+  function pintarCurvaEnCurso() {
+    const datosAnio = E.anios.get(E.f.anio), c = E.calc.curva;
+    const sem = [];
+    for (let w = datosAnio.primeraSemana; w <= datosAnio.semanaMax; w++) sem.push(w);
+    const s = sem.map(w => c[w]);
+    const n = s.length, sigSem = sem[n - 1] + 1;
+    const est = estimar(s);
+    const labels = est ? [...sem, sigSem] : sem;
+    const antAnio = E.meta.ultimoAnio;
+    const ant = semanasDe(antAnio, E.f.dep || null);
+    const lugar = E.f.dep ? nombreDep(E.f.dep) : 'todo el Perú';
+    $('#curva-lugar').textContent = `${E.f.dep ? nombreDep(E.f.dep) : 'Todo el Perú'} · ${E.f.anio} (en curso)`;
+
+    const reportado = [...s.map((v, i) => i === n - 1 ? v : v), ...(est ? [null] : [])];
+    const estimado = labels.map((_, i) => !est ? null : i === n - 1 ? Math.max(0, Math.round(est.cierre - s[n - 1])) : i === n ? Math.round(est.sig) : null);
+    const pasado = ant ? labels.map(w => ant[w] ?? null) : [];
+    const colores = sem.map((w, i) => i === n - 1 ? SERIE_CLARA : (w >= E.f.desde && w <= E.f.hasta ? SERIE : SERIE_CLARA));
+
+    // Título y explicación
+    const base = s[n - 2];
+    if (est) {
+      $('#titulo-curva').textContent = est.sig >= base
+        ? `Si sigue este ritmo, la próxima semana podría tener unos ${abreviar(Math.round(est.sig / 100) * 100)} casos`
+        : `Los casos empiezan a bajar: la próxima semana podría tener unos ${abreviar(Math.round(est.sig / 100) * 100)}`;
+    } else $('#titulo-curva').textContent = `Casos por semana en ${E.f.anio}`;
+    const rAnt = ant && ant[sem[n - 2]] ? base / ant[sem[n - 2]] : null;
+    $('#leyenda-curva').innerHTML = `<span><i style="background:${SERIE}"></i>Casos reportados</span>` +
+      `<span><i style="background:${SERIE_CLARA}"></i>Semana en curso</span>` +
+      (est ? `<span><i style="background:repeating-linear-gradient(45deg,${COLORES.rojo} 0 2px,#fbe3e6 2px 5px)"></i>Estimado (con margen)</span>` : '') +
+      (ant ? `<span><i style="background:${REFERENCIA};height:3px"></i>${antAnio} en las mismas semanas</span>` : '');
+    let txt = `las barras moradas son los casos <b>ya reportados</b> cada semana en ${esc(lugar)}.`;
+    if (est) {
+      txt += ` La parte <b>rayada en rojo</b> es una <b>estimación</b>: cómo podría cerrar la semana en curso (${esc(rangoSemana(E.f.anio, sem[n - 1]))}, unos ${fmt(est.cierre)}) y la siguiente (unos ${fmt(est.sig)}), ` +
+        `si los casos siguen creciendo al ritmo de las últimas 3 semanas (${est.g >= 1 ? '+' : ''}${Math.round((est.g - 1) * 100)} % por semana). Las rayitas verticales marcan el margen: entre ${fmt(est.sigLo)} y ${fmt(est.sigHi)} para la próxima semana.`;
     }
+    if (ant) txt += ` La <b>línea marrón</b> es ${antAnio} en las mismas semanas` + (rAnt && rAnt >= 1.5 ? `: la última semana completa tuvo <b>${veces(rAnt)} veces más casos</b> que en ${antAnio}.` : '.');
+    const prev = E.f.dep ? datosAnio.previo[E.f.dep] : Object.values(datosAnio.previo).reduce((a, b) => a + b, 0);
+    if (prev) txt += ` Antes de la semana ${datosAnio.primeraSemana} ya se habían reportado ${fmt(prev)} casos (el informe no los separa por semana).`;
+    txt += ' <i>Es un cálculo sencillo de esta página, no un pronóstico oficial del MINSA.</i>';
+    $('#explica-curva').innerHTML = txt;
+
+    const notas = [{ i: n - 1, ds: 1, valor: est ? est.cierreHi : null, texto: 'Aún no cierra', fondo: '#efe3f5', color: SERIE, opcional: true }];
+    if (est) notas.push({ i: n, ds: 1, valor: est.sigHi, texto: `≈ ${abreviar(Math.round(est.sig / 100) * 100)}`, fondo: COLORES.rojo });
+    if (ant) notas.push({ i: Math.max(0, n - 6), ds: 2, texto: String(antAnio), fondo: REFERENCIA });
+
+    E.graf?.destroy();
+    E.graf = new Chart($('#g-semanas'), {
+      data: {
+        labels, datasets: [
+          { type: 'bar', label: 'Reportados', data: reportado, backgroundColor: colores, borderRadius: 0, stack: 'casos', order: 2 },
+          { type: 'bar', label: 'Estimado', data: estimado, backgroundColor: rayado(COLORES.rojo), borderColor: COLORES.rojo, borderWidth: 1.5, borderRadius: 4, stack: 'casos', order: 2 },
+          { type: 'line', label: String(antAnio), data: pasado, borderColor: REFERENCIA, borderWidth: 2.5, pointRadius: 2.5, pointBackgroundColor: REFERENCIA, tension: .3, stack: 'ref', order: 1, hidden: !ant }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: E.play ? false : { duration: 300 },
+        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { top: 8 } },
+        plugins: {
+          legend: { display: false }, notas: { items: notas },
+          rangos: { items: est ? [{ i: n - 1, lo: est.cierreLo, hi: est.cierreHi }, { i: n, lo: est.sigLo, hi: est.sigHi }] : [] },
+          tooltip: { callbacks: {
+            title: i => `Semana ${rangoSemana(E.f.anio, +i[0].label)}${+i[0].label > sem[n - 1] ? ' (próxima)' : ''}`,
+            label: i => {
+              if (i.raw == null || i.raw === 0 && i.datasetIndex === 1) return null;
+              if (i.datasetIndex === 0) return `Reportados: ${fmt(i.raw)}`;
+              if (i.datasetIndex === 1) return i.dataIndex === n
+                ? `Estimado: unos ${fmt(est.sig)} (entre ${fmt(est.sigLo)} y ${fmt(est.sigHi)})`
+                : `Podría cerrar en unos ${fmt(est.cierre)} (entre ${fmt(est.cierreLo)} y ${fmt(est.cierreHi)})`;
+              return `${antAnio}, misma semana: ${fmt(i.raw)}`;
+            }
+          } }
+        },
+        scales: {
+          x: { stacked: true, grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: tickMesCompacto(E.f.anio, () => labels), font: { weight: '600' } }, border: { color: '#e8dccb' } },
+          y: { ...ejeY(), stacked: true, grace: '20%' }
+        },
+        onClick: (_, el) => elegirSemana(el, labels)
+      }
+    });
   }
 
   function pintarRanking() {
@@ -917,7 +1095,8 @@
       <div class="mini"><canvas id="g-mini" role="img" aria-label="Casos por semana en ${esc(nombre)}"></canvas></div>`;
     if (E.mini) E.mini.destroy();
     const hasta = Math.max(semanaMaxima(), E.f.hasta);
-    const semanas = Array.from({ length: hasta }, (_, i) => i + 1);
+    const desdeSem = E.anios.get(E.f.anio)?.primeraSemana || 1;
+    const semanas = Array.from({ length: hasta - desdeSem + 1 }, (_, i) => i + desdeSem);
     E.mini = new Chart($('#g-mini'), {
       type: 'line',
       data: { labels: semanas, datasets: [{ data: x.sem.slice(1, hasta + 1), borderColor: SERIE, borderWidth: 2.5, backgroundColor: 'rgba(110,51,144,.14)', fill: true, pointRadius: 0, pointHoverRadius: 5, tension: .35 }] },
@@ -955,24 +1134,34 @@
       const dep = ub.slice(0, 2);
       for (let i = 0; i < arr.length; i += 3) { total += arr[i + 2]; sem[arr[i]] += arr[i + 2]; porDep.set(dep, (porDep.get(dep) || 0) + arr[i + 2]); }
     }
+    for (const [dep, n] of Object.entries(datos.previo || {})) { total += n; porDep.set(dep, (porDep.get(dep) || 0) + n); }
     return { total, porDep, sem, semanaMax: datos.semanaMax };
   }
 
   function pintarResumen() {
     const a = E.f.anio, t = totalesAnio(a);
     if (!t) return;
-    $('#intro-etiqueta').textContent = `Mapa por distrito · ${a}`;
+    const enCurso = esEnCurso();
+    $('#intro-etiqueta').textContent = enCurso ? `Mapa por región · ${a} (en curso)` : `Mapa por distrito · ${a}`;
+    $('#mapa-titular').textContent = enCurso ? `¿Qué regiones tienen más dengue en ${a}?` : '¿Qué distritos tuvieron más dengue?';
     const [depTop, nTop] = [...t.porDep].sort((x, y) => y[1] - x[1])[0] || [];
     let pico = 1; for (let s = 1; s < 54; s++) if (t.sem[s] > t.sem[pico]) pico = s;
-    let txt = `En ${a} se reportaron <b>${fmt(t.total)} casos</b> de dengue.`;
+    let txt = enCurso
+      ? `En lo que va de ${a} (hasta el ${fechaLarga(finSemana(a, t.semanaMax))}) se reportaron <b>${fmt(t.total)} casos</b> de dengue.`
+      : `En ${a} se reportaron <b>${fmt(t.total)} casos</b> de dengue.`;
     if (depTop) txt += ` <b>${esc(nombreDep(depTop))}</b> tuvo más casos que cualquier otra región: ${pct(nTop, t.total)} de cada 100.`;
     txt += ` El peor momento fue en <b>${esc(mesDeSemana(a, pico))}</b>.`;
     const ant = E.meta.anios.find(x => x.anio === a - 1);
-    if (ant && ant.casos) {
+    if (enCurso && E.actual.anioAnterior?.casosMismaSemana) {
+      const r = t.total / E.actual.anioAnterior.casosMismaSemana;
+      txt += ` Son <b>${veces(r)} veces</b> los casos que hubo en ${a - 1} a la misma fecha.`;
+    } else if (ant && ant.casos) {
       const v = (t.total - ant.casos) / ant.casos * 100;
       txt += ` Frente a ${a - 1}, los casos ${v >= 0 ? 'subieron' : 'bajaron'} un ${Math.abs(Math.round(v))} %.`;
     }
-    txt += ' Toca un distrito para ver su detalle.';
+    txt += enCurso
+      ? ` <b>Para ${a} el MINSA solo publica datos por región</b>; el detalle por distrito llegará cuando publique sus datos abiertos. Toca una región para ver su detalle.`
+      : ' Toca un distrito para ver su detalle.';
     $('#resumen').innerHTML = txt;
   }
 
@@ -1026,7 +1215,6 @@
         onClick: (_, el) => {
           if (!el.length) return;
           const a = anios[el[0].index];
-          if (a.enCurso) { location.hash = '#inicio'; return; }
           elegirAnio(a.anio).then(() => { location.hash = '#mapa'; });
         }
       }
@@ -1034,8 +1222,9 @@
   }
 
   function pintarPerfil() {
-    const datos = E.anios.get(E.f.anio);
-    if (!datos) return;
+    const anioPerfil = esEnCurso() ? E.meta.ultimoAnio : E.f.anio;
+    const datos = E.anios.get(anioPerfil);
+    if (!datos?.perfil) return;
     const m = E.meta;
     const sumar = (ignorarDx, ignorarForma) => {
       const tot = { forma: [0, 0, 0], dx: [0, 0], sexo: [0, 0], edad: new Array(m.edades.length).fill(0), n: 0 };
@@ -1128,6 +1317,12 @@
       let d = Math.min(53, Math.max(1, +$('#f-sem-desde').value || 1));
       let h = Math.min(53, Math.max(1, +$('#f-sem-hasta').value || 53));
       if (d > h) [d, h] = [h, d];
+      const datosA = E.anios.get(E.f.anio);
+      if (datosA?.previoHasta) {
+        if (d > 1 && d <= datosA.previoHasta) d = datosA.previoHasta + 1;
+        if (h <= datosA.previoHasta) h = datosA.previoHasta + 1;
+        h = Math.min(h, datosA.semanaMax);
+      }
       E.f.desde = d; E.f.hasta = h;
       $('#f-sem-desde').value = d; $('#f-sem-hasta').value = h;
       actualizar();
@@ -1151,6 +1346,7 @@
                 [...E.distritos.values()].find(d => norm(d.dist) === v);
       if (!d) return;
       cerrarFiltros();
+      if (esEnCurso()) { enfocar('departamento', d.depId); return; }
       if (E.f.nivel !== 'distrito') cambiarNivel('distrito');
       if (d.enMapa) enfocar('distrito', d.ubigeo); else mostrarDetalle('distrito', d.ubigeo);
     });
@@ -1199,14 +1395,14 @@
     if (img.complete && !img.naturalWidth) sinFoto();
   }
 
-  function cambiarNivel(n) {
+  function cambiarNivel(n, repintar = true) {
     $$('[data-nivel]').forEach(x => { x.classList.toggle('activo', x.dataset.nivel === n); x.setAttribute('aria-pressed', x.dataset.nivel === n); });
     E.f.nivel = n;
     $('#u-amarillo').value = UMBRALES[n].amarillo;
     $('#u-rojo').value = UMBRALES[n].rojo;
     E.seleccion = null;
     $('#detalle').innerHTML = '<h2>Detalle</h2><p class="nota">Toca un lugar en el mapa o en la lista para ver su detalle.</p>';
-    actualizar();
+    if (repintar) actualizar();
   }
 
   function detenerAnimacion() {
@@ -1218,7 +1414,7 @@
   function animar() {
     if (E.play) { detenerAnimacion(); return; }
     const fin = semanaMaxima();
-    let s = 1;
+    let s = E.anios.get(E.f.anio)?.primeraSemana || 1;
     $('#btn-play').textContent = '■ Detener';
     const paso = () => {
       E.f.desde = Math.max(1, s - 3); E.f.hasta = s;
@@ -1256,8 +1452,10 @@
   });
 
   // Muestra la vista correcta desde el primer momento (antes de que terminen de cargar los datos)
-  for (const s of $$('.vista')) s.hidden = s.dataset.vista !== vistaDeHash();
-  for (const a of $$('.barra-inferior a')) if (a.dataset.ir === vistaDeHash()) a.setAttribute('aria-current', 'page');
+  // Al abrir la página siempre se empieza en «Hoy»
+  if (location.hash && location.hash !== '#inicio') history.replaceState(null, '', '#inicio');
+  for (const s of $$('.vista')) s.hidden = s.dataset.vista !== 'inicio';
+  for (const a of $$('.barra-inferior a')) if (a.dataset.ir === 'inicio') a.setAttribute('aria-current', 'page');
 
   iniciar().catch(err => {
     console.error(err);

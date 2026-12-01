@@ -145,6 +145,8 @@
         </button>
       </div>
 
+      <p class="aviso aviso-chico" id="nota-en-curso" hidden><b>Año en curso:</b> el informe semanal del MINSA trae los casos <b>por región</b>, sin separar distritos, diagnóstico ni gravedad. Por eso este año se ve por regiones. Incluye una <b>estimación</b> de las próximas semanas y la comparación con el año pasado.</p>
+
       <div class="tablero" id="tablero">
         <aside class="panel filtros" id="panel-filtros" aria-label="Filtros">
           <div class="panel-cab"><h2>Filtros</h2><button type="button" class="cerrar-panel" id="cerrar-filtros" aria-label="Cerrar filtros">×</button></div>
@@ -196,9 +198,9 @@
         <div class="centro">
           <div class="kpis">
             <div class="kpi"><b id="k-total">–</b><span>casos en el periodo</span></div>
-            <div class="kpi"><b id="k-dist">–</b><span>distritos con casos</span></div>
-            <div class="kpi"><b id="k-rojo">–</b><span><i class="punto rojo"></i>distritos en rojo</span></div>
-            <div class="kpi"><b id="k-grave">–</b><span>con signos de alarma o graves<span id="k-grave-pct"></span></span></div>
+            <div class="kpi"><b id="k-dist">–</b><span id="k-dist-l">distritos con casos</span></div>
+            <div class="kpi"><b id="k-rojo">–</b><span><i class="punto rojo"></i><span id="k-rojo-l">distritos en rojo</span></span></div>
+            <div class="kpi"><b id="k-grave">–</b><span><span id="k-grave-l">con signos de alarma o graves</span><span id="k-grave-pct"></span></span></div>
             <div class="kpi"><b id="k-tend">–</b><span>último mes vs mes anterior</span></div>
           </div>
           <article class="tarjeta-grafico tarjeta-mapa">
