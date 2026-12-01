@@ -1,42 +1,70 @@
 /* Dengue en el Perú · mapa interactivo
-   Lee los resúmenes que genera scripts/actualizar-datos.mjs (data/meta.json y data/anios/AAAA.json).
+   Lee los resúmenes que genera scripts/actualizar-datos.mjs:
+   data/actual.json (año en curso, por departamento), data/meta.json y data/anios/AAAA.json (por distrito).
    Todo corre en el navegador; no hay servidor ni datos personales. */
 (() => {
   'use strict';
 
   // ---------- Configuración ----------
-  const COLORES = { verde: '#2e9d4f', amarillo: '#e6b400', rojo: '#d6342c', gris: '#d5dad7' };
-  const CALOR = ['#fff7d6', '#fee391', '#fec44f', '#fe9929', '#ec7014', '#cc4c02', '#8c2d04'];
-  const SERIE = '#257de0', SERIE_CLARA = '#b6d5f8', REFERENCIA = '#6b7570';
+  const COLORES = { verde: '#2e8b57', amarillo: '#e5a50a', rojo: '#d62839', gris: '#d9d2c7' };
+  // Intensidad: un solo tono (maíz morado), de claro a oscuro
+  const CALOR = ['#f3eaf6', '#e0c9ea', '#c9a3da', '#ac78c4', '#8e4faa', '#6e3390', '#4e1f6b', '#33114a'];
+  const SIN_CASOS = '#efe8dd';
+  const SERIE = '#6e3390', SERIE_CLARA = '#dcc8e8', REFERENCIA = '#b5791a', TINTA = '#2a1b17';
   const UMBRALES = { distrito: { amarillo: 10, rojo: 100 }, departamento: { amarillo: 500, rojo: 5000 } };
   const ANIOS_COMPARACION = 5;
-  const NF = 3; // número de formas clínicas (sin signos, con signos, grave)
+  const NF = 3; // formas clínicas: sin signos, con signos, grave
+  const VISTAS = ['inicio', 'mapa', 'historia', 'aprende', 'datos'];
+  const ALIAS_VISTA = { ahora: 'inicio', tablero: 'mapa', quienes: 'historia', acerca: 'datos' };
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'];
 
   // ---------- Estado ----------
   const E = {
-    meta: null, estado: null,
-    anios: new Map(),          // anio -> datos del año (cache)
-    distritos: new Map(),      // ubigeo -> { ubigeo, dist, prov, dep, depId, enMapa }
-    deps: new Map(),           // depId -> nombre
+    meta: null, estado: null, actual: null, ahora: null,
+    anios: new Map(), distritos: new Map(), deps: new Map(),
     f: { anio: null, desde: 1, hasta: 53, dep: '', dx: new Set([0, 1]), forma: new Set([0, 1, 2]), modo: 'semaforo', nivel: 'distrito', criterio: 'casos' },
     calc: null, max: 0,
-    mapa: null, capaDist: null, capaDep: null,
-    graf: null, grafAnios: null, mini: null, play: null, seleccion: null
+    mapa: null, capaDist: null, capaDep: null, mapaAhora: null, capaAhora: null, ajustados: new Set(),
+    graf: null, grafAnios: null, grafAhora: null, mini: null, play: null, seleccion: null, vista: null
   };
 
   // ---------- Utilidades ----------
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
+  const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const fmt = n => Math.round(Number(n || 0)).toLocaleString('es-PE');
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
   const titulo = s => String(s ?? '').toLowerCase().replace(/(^|[\s(-])\p{L}/gu, m => m.toUpperCase());
-  const fecha = iso => { const d = new Date(iso); return isNaN(d) ? null : d.toLocaleDateString('es-PE', { day: 'numeric', month: 'long', year: 'numeric' }); };
-  const fechaHora = iso => { const d = new Date(iso); return isNaN(d) ? null : d.toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
-  const mesDeSemana = (anio, s) => new Date(Date.UTC(anio, 0, 1 + (s - 1) * 7 + 3)).toLocaleString('es-PE', { month: 'long', timeZone: 'UTC' }).toLowerCase();
-  const enlaceSeguro = u => { try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)gob\.pe$/.test(x.hostname) ? x.href : null; } catch { return null; } };
   const nombreDep = id => titulo(E.deps.get(id) || id);
+  const enlaceSeguro = u => { try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)gob\.pe$/.test(x.hostname) ? x.href : null; } catch { return null; } };
+  const fechaLarga = d => `${d.getUTCDate()} de ${MESES[d.getUTCMonth()]}${d.getUTCFullYear() !== new Date().getFullYear() ? ` de ${d.getUTCFullYear()}` : ''}`;
+  const fecha = iso => { const d = new Date(iso); return isNaN(d) ? null : d.toLocaleDateString('es-PE', { day: 'numeric', month: 'long', year: 'numeric' }); };
+  const fechaHora = iso => { const d = new Date(iso); return isNaN(d) ? null : d.toLocaleString('es-PE', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }); };
+  // Cifras cortas para los ejes: 14 000 -> "14 mil"
+  const abreviar = n => n >= 1e6 ? `${(n / 1e6).toLocaleString('es-PE', { maximumFractionDigits: 1 })} M` : n >= 1000 ? `${(n / 1000).toLocaleString('es-PE', { maximumFractionDigits: 1 })} mil` : fmt(n);
+  const veces = r => r.toLocaleString('es-PE', { maximumFractionDigits: 1 });
+
+  // Semanas epidemiológicas (domingo a sábado; la semana 1 es la que contiene el 4 de enero)
+  function inicioSemana(anio, s) {
+    const jan4 = new Date(Date.UTC(anio, 0, 4));
+    return new Date(jan4.getTime() - jan4.getUTCDay() * 864e5 + (s - 1) * 7 * 864e5);
+  }
+  const finSemana = (anio, s) => new Date(inicioSemana(anio, s).getTime() + 6 * 864e5);
+  function rangoSemana(anio, s) {
+    const a = inicioSemana(anio, s), b = finSemana(anio, s);
+    return a.getUTCMonth() === b.getUTCMonth()
+      ? `del ${a.getUTCDate()} al ${b.getUTCDate()} de ${MESES[b.getUTCMonth()]}`
+      : `del ${a.getUTCDate()} de ${MESES[a.getUTCMonth()]} al ${b.getUTCDate()} de ${MESES[b.getUTCMonth()]}`;
+  }
+  const mesDeSemana = (anio, s) => MESES[new Date(inicioSemana(anio, s).getTime() + 3 * 864e5).getUTCMonth()];
+  // Etiqueta del eje X: el nombre del mes solo en la primera semana de cada mes
+  const tickMes = (anio, semanas) => (_, i) => {
+    const m = new Date(inicioSemana(anio, semanas[i]).getTime() + 3 * 864e5).getUTCMonth();
+    const mPrev = i > 0 ? new Date(inicioSemana(anio, semanas[i - 1]).getTime() + 3 * 864e5).getUTCMonth() : -1;
+    return m !== mPrev ? MESES_CORTOS[m] : '';
+  };
 
   async function leerJSON(url, opcional = false) {
     const r = await fetch(url, { cache: 'no-cache' });
@@ -44,9 +72,41 @@
     return r.json();
   }
 
+  // ---------- Gráficos: estilo general y notas escritas sobre las barras ----------
+  Chart.defaults.font.family = '"Plus Jakarta Sans", system-ui, sans-serif';
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = '#6b5a52';
+  Object.assign(Chart.defaults.plugins.tooltip, {
+    backgroundColor: TINTA, padding: 12, cornerRadius: 10, displayColors: false,
+    titleFont: { weight: '700', size: 13 }, bodyFont: { size: 13 }, caretSize: 6
+  });
+  // Plugin propio: escribe una nota corta encima de una barra o punto (ej. "Semana más alta")
+  Chart.register({
+    id: 'notas',
+    afterDatasetsDraw(chart, _args, opts) {
+      const items = opts?.items || [];
+      const { ctx, chartArea } = chart;
+      for (const n of items) {
+        const el = chart.getDatasetMeta(n.ds || 0).data[n.i];
+        if (!el || chart.getDatasetMeta(n.ds || 0).hidden) continue;
+        ctx.save();
+        ctx.font = '700 12px "Plus Jakarta Sans", system-ui, sans-serif';
+        const w = ctx.measureText(n.texto).width + 14, h = 22;
+        let x = Math.min(Math.max(el.x, chartArea.left + w / 2), chartArea.right - w / 2);
+        let y = Math.max(el.y - 12 - h, chartArea.top - 4);
+        ctx.fillStyle = n.fondo || TINTA;
+        ctx.beginPath(); ctx.roundRect(x - w / 2, y, w, h, 7); ctx.fill();
+        ctx.fillStyle = n.color || '#fff';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(n.texto, x, y + h / 2 + .5);
+        ctx.restore();
+      }
+    }
+  });
+  const ejeY = () => ({ beginAtZero: true, grace: '12%', ticks: { callback: v => abreviar(v), maxTicksLimit: 6 }, grid: { color: '#f1e9de' }, border: { display: false } });
+
   // ---------- Inicio ----------
   async function iniciar() {
-    crearMapa();
     const [meta, estado, actual, gDist, gDep] = await Promise.all([
       leerJSON('data/meta.json'),
       leerJSON('data/estado.json', true).catch(() => null),
@@ -55,31 +115,38 @@
       leerJSON('data/peru_departamental_simple.geojson')
     ]);
     E.meta = meta; E.estado = estado; E.actual = actual && actual.peru ? actual : null;
-    mostrarEstado();
     indexarGeo(gDist, gDep);
-    try { if (E.actual) pintarAhora(gDep); } catch (e) { console.error('Sección del año en curso:', e); }
+    mostrarEstado();
+    try { if (E.actual) pintarAhora(gDep); else sinAhora(); } catch (e) { console.error('Vista Hoy:', e); sinAhora(); }
+
+    crearMapa();
     E.capaDist = L.geoJSON(gDist, { style: estilo('distrito'), onEachFeature: eventos('distrito') });
     E.capaDep = L.geoJSON(gDep, { style: estilo('departamento'), onEachFeature: eventos('departamento') });
     E.capaDist.addTo(E.mapa);
-    E.mapa.fitBounds(E.capaDep.getBounds());
     llenarSelectores();
     conectarControles();
     await elegirAnio(meta.ultimoAnio);
     $('#cargando').hidden = true;
     pintarHistoria();
-    // En segundo plano: años anteriores para comparar
+    irA(vistaDeHash(), false);
     precargarComparacion(meta.ultimoAnio).then(() => { pintarCurva(); pintarResumen(); });
+    // Cuando cargan las fuentes de Google, se redibujan los gráficos con la tipografía correcta
+    document.fonts?.ready.then(() => Object.values(Chart.instances).forEach(c => c.update('none')));
+  }
+
+  function capaBase(mapa) {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>',
+      maxZoom: 14, className: 'mapa-base'
+    }).addTo(mapa);
+    // La rueda del mouse solo hace zoom después de tocar el mapa (así no atrapa el desplazamiento de la página)
+    mapa.on('click', () => mapa.scrollWheelZoom.enable());
+    mapa.on('mouseout', () => mapa.scrollWheelZoom.disable());
   }
 
   function crearMapa() {
-    E.mapa = L.map('mapa', { zoomSnap: 0.25, preferCanvas: true, scrollWheelZoom: false }).setView([-9.2, -75], 5);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>',
-      maxZoom: 18, className: 'mapa-base'
-    }).addTo(E.mapa);
-    // La rueda del mouse solo hace zoom después de hacer clic en el mapa (para no atrapar el scroll de la página)
-    E.mapa.on('click', () => E.mapa.scrollWheelZoom.enable());
-    E.mapa.on('mouseout', () => E.mapa.scrollWheelZoom.disable());
+    E.mapa = L.map('mapa-distritos', { zoomSnap: 0.25, preferCanvas: true, scrollWheelZoom: false }).setView([-9.2, -75], 5);
+    capaBase(E.mapa);
   }
 
   function indexarGeo(gDist, gDep) {
@@ -93,70 +160,85 @@
     }
   }
 
-  function llenarSelectores() {
-    const selA = $('#f-anio');
-    [...E.meta.anios].reverse().forEach(a => selA.add(new Option(a.anio, a.anio)));
-    const selDep = $('#f-dep');
-    [...E.deps.entries()].sort((a, b) => a[1].localeCompare(b[1])).forEach(([id, nom]) => selDep.add(new Option(titulo(nom), id)));
-    const dl = $('#lista-distritos');
-    const ops = [...E.distritos.values()].map(d => `${titulo(d.dist)} (${titulo(d.prov)}, ${titulo(d.dep)})`).sort();
-    dl.replaceChildren(...ops.map(v => { const o = document.createElement('option'); o.value = v; return o; }));
+  // ---------- Navegación por vistas (barra inferior) ----------
+  function vistaDeHash() {
+    const h = decodeURIComponent(location.hash.slice(1));
+    return VISTAS.includes(h) ? h : ALIAS_VISTA[h] || 'inicio';
+  }
 
-    const casillas = (contenedor, nombres, clave) => {
-      nombres.forEach((n, i) => {
-        const lab = document.createElement('label');
-        const inp = document.createElement('input');
-        inp.type = 'checkbox'; inp.value = i; inp.checked = true;
-        inp.addEventListener('change', () => {
-          const marcados = [...contenedor.querySelectorAll('input:checked')].map(x => +x.value);
-          if (!marcados.length) { inp.checked = true; return; } // al menos una opción
-          E.f[clave] = new Set(marcados);
-          actualizar();
-        });
-        lab.append(inp, ' ' + n);
-        contenedor.append(lab);
-      });
-    };
-    casillas($('#f-dx'), E.meta.categorias.dx, 'dx');
-    casillas($('#f-forma'), E.meta.categorias.formas, 'forma');
+  function irA(v, subir = true) {
+    if (!VISTAS.includes(v)) v = 'inicio';
+    E.vista = v;
+    for (const s of $$('.vista')) s.hidden = s.dataset.vista !== v;
+    for (const a of $$('.barra-inferior a')) {
+      if (a.dataset.ir === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    if (subir) window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+    cerrarFiltros();
+    // Los mapas creados mientras su vista estaba oculta necesitan recalcular su tamaño
+    requestAnimationFrame(() => {
+      if (v === 'mapa' && E.mapa) {
+        E.mapa.invalidateSize();
+        if (!E.ajustados.has('mapa') && E.capaDep) { E.mapa.fitBounds(E.capaDep.getBounds()); E.ajustados.add('mapa'); }
+      }
+      if (v === 'inicio' && E.mapaAhora) {
+        E.mapaAhora.invalidateSize();
+        if (!E.ajustados.has('ahora')) { E.mapaAhora.fitBounds(E.capaAhora.getBounds()); E.ajustados.add('ahora'); }
+      }
+      Object.values(Chart.instances).forEach(c => c.resize());
+    });
+    const titulos = { inicio: 'Hoy', mapa: 'Mapa por distrito', historia: 'Historia', aprende: 'Aprende', datos: 'Datos' };
+    document.title = `${titulos[v]} · Dengue en el Perú`;
   }
 
   // ---------- Estado de los datos ----------
   function mostrarEstado() {
-    const m = E.meta;
-    const partes = [`Datos oficiales del MINSA hasta la <b>semana ${m.ultimaSemana} de ${m.ultimoAnio}</b>`];
-    if (m.fuente?.modificado) partes.push(`el MINSA actualizó su archivo el ${esc(fecha(m.fuente.modificado))}`);
+    const m = E.meta, A = E.actual;
+    const pill = $('#estado-corto');
     if (E.estado?.revisado) {
-      partes.push(`última revisión automática: ${esc(fechaHora(E.estado.revisado))}`);
-      if (E.estado.resultado === 'failure') $('.punto-vivo').classList.add('error');
-    }
-    $('#estado-texto').innerHTML = partes.join(' · ');
-    $('#pie-actualizacion').textContent = `Datos procesados: ${fmt(m.validas)} casos notificados de ${m.anios[0].anio} a ${m.ultimoAnio}.` +
-      (m.actualizado ? ` Último cambio en los datos de esta página: ${fecha(m.actualizado)}.` : '');
+      const d = new Date(E.estado.revisado), hoy = new Date();
+      const mismoDia = d.toDateString() === hoy.toDateString();
+      pill.textContent = mismoDia ? 'Revisado hoy' : `Revisado el ${d.getDate()} de ${MESES[d.getMonth()].slice(0, 3)}`;
+      if (E.estado.resultado === 'failure') $('#estado-pill').classList.add('error');
+    } else pill.textContent = A ? `Semana ${A.semana} de ${A.anio}` : `Datos hasta ${m.ultimoAnio}`;
+
+    const partes = [];
+    if (A) partes.push(`Los datos de <b>${A.anio}</b> llegan hasta la <b>semana ${A.semana}</b> (${esc(rangoSemana(A.anio, A.semana))}).`);
+    partes.push(`El detalle por distrito llega hasta <b>${m.ultimoAnio}</b>${m.fuente?.modificado ? `; el MINSA actualizó ese archivo el ${esc(fecha(m.fuente.modificado))}` : ''}.`);
+    if (E.estado?.revisado) partes.push(`Última revisión automática: ${esc(fechaHora(E.estado.revisado))}.`);
+    $('#estado-texto').innerHTML = partes.join(' ');
+    $('#pie-actualizacion').textContent = `En total se procesaron ${fmt(m.validas)} casos notificados entre ${m.anios[0].anio} y ${m.ultimoAnio}.`;
 
     const hoy = new Date().getFullYear();
     if (m.ultimoAnio < hoy) {
       const aviso = $('#aviso-desfase');
-      const A = E.actual;
       if (A && A.anio > m.ultimoAnio) {
-        aviso.innerHTML = `<b>Situación ${A.anio}:</b> los casos de este año (hasta la semana ${A.semana}) vienen del informe semanal del CDC-MINSA y se ven <a href="#ahora">por departamento</a>. ` +
-          `El detalle por distrito llega hasta ${m.ultimoAnio}, porque el MINSA aún no publica ${A.anio} en datos abiertos; la página se pondrá al día sola cuando lo haga.`;
+        aviso.innerHTML = `<b>¿Y por distrito?</b> Para ${A.anio} el MINSA solo publica datos por departamento. El mapa por distrito llega hasta ${m.ultimoAnio} y se pondrá al día solo cuando el MINSA publique ${A.anio}. <a href="#mapa">Ver el mapa por distrito →</a>`;
       } else {
         const sala = m.sala && enlaceSeguro(m.sala.url);
-        aviso.innerHTML = `<b>Importante:</b> el MINSA todavía no publica en datos abiertos los casos de ${hoy}; esta página muestra hasta ${m.ultimoAnio} y se pondrá al día sola cuando lo haga.` +
-          (sala ? ` Para ver la situación de esta semana, revisa el <a href="${esc(sala)}" target="_blank" rel="noopener noreferrer">informe oficial del CDC de la semana ${esc(m.sala.semana)} de ${esc(m.sala.anio)} (PDF)</a>.` : '');
+        aviso.innerHTML = `<b>Importante:</b> el MINSA aún no publica los casos de ${hoy}.` +
+          (sala ? ` Mira el <a href="${esc(sala)}" target="_blank" rel="noopener noreferrer">informe oficial de la semana ${esc(m.sala.semana)} (PDF)</a>.` : '');
       }
       aviso.hidden = false;
     }
   }
 
-  // ---------- Año en curso (informe semanal del CDC, por departamento) ----------
+  // ======================================================================
+  //  VISTA HOY: año en curso por departamento (informe semanal del CDC)
+  // ======================================================================
   const suma = (arr, desde, hasta) => arr.slice(Math.max(0, desde), Math.max(0, hasta)).reduce((a, b) => a + b, 0);
+
+  function sinAhora() {
+    $('#ahora-titular').textContent = 'Dengue en el Perú';
+    $('#ahora-resumen').textContent = 'Todavía no hay un informe del año en curso. Mira el mapa por distrito con los últimos datos disponibles.';
+    $('#cifras-ahora').hidden = true;
+    $$('#v-inicio .tarjeta-grafico').forEach(x => { x.hidden = true; });
+  }
 
   function pintarAhora(gDep) {
     const A = E.actual;
     const n = A.semanas.length;
-    // La última semana del informe siempre está incompleta (llegan notificaciones atrasadas): no se usa para la tendencia
+    // La última semana siempre está incompleta (llegan reportes atrasados): no se usa para la tendencia
     const fin = n - 1;
     const hayTend = fin >= 8;
     const tendDe = s => {
@@ -171,142 +253,202 @@
       if (id) deps.set(id, { ...d, id, nombre: titulo(nom), t: tendDe(d.semanas) });
     }
     const peru = { ...A.peru, t: tendDe(A.peru.semanas) };
-    const semRec = hayTend ? `${A.semanas[fin - 4]} a ${A.semanas[fin - 1]}` : `${A.semanas[0]} a ${A.semanas[Math.max(0, fin - 1)]}`;
-    E.ahora = { deps, peru, fin, semRec, sel: null };
+    const sIni = hayTend ? A.semanas[fin - 4] : A.semanas[0], sFin = A.semanas[Math.max(0, fin - 1)];
+    const mesTxt = `${inicioSemana(A.anio, sIni).getUTCDate()} de ${MESES[inicioSemana(A.anio, sIni).getUTCMonth()]} al ${fechaLarga(finSemana(A.anio, sFin))}`;
+    E.ahora = { deps, peru, fin, sIni, sFin, mesTxt, sel: null, todos: false };
 
-    $('#ahora').hidden = false;
-    $('#ahora-etiqueta').textContent = `Ahora · ${A.anio} hasta la semana ${A.semana}`;
-    $('#ahora-titulo').textContent = `¿Cómo va el dengue en ${A.anio}?`;
-
-    // Indicadores
-    $('#a-casos').textContent = fmt(peru.total);
-    $('#a-casos-l').textContent = `Casos en ${A.anio} hasta la semana ${A.semana}`;
+    // Titular y resumen en palabras
+    const v = peru.t.v;
+    $('#ahora-etiqueta').textContent = `Perú · ${A.anio} · datos hasta el ${fechaLarga(finSemana(A.anio, A.semana))}`;
+    $('#ahora-titular').textContent = v === null ? `Así va el dengue en ${A.anio}` :
+      v > 10 ? 'El dengue sigue subiendo en el Perú' : v < -10 ? 'El dengue empieza a bajar en el Perú' : 'El dengue se mantiene alto en el Perú';
     const ant = A.anioAnterior;
-    if (ant?.casosMismaSemana) {
-      const r = peru.total / ant.casosMismaSemana;
-      $('#a-veces').textContent = r >= 1.5 ? `${r.toLocaleString('es-PE', { maximumFractionDigits: 1 })} veces` : `${r >= 1 ? '+' : ''}${Math.round((r - 1) * 100)} %`;
-      $('#a-veces').className = 'kpi-v ' + (r > 1 ? 'sube' : 'baja');
-      $('#a-veces-l').textContent = `que en ${ant.anio} a la misma semana (${fmt(ant.casosMismaSemana)} casos)`;
-    }
-    if (A.defunciones != null) {
-      $('#a-def').textContent = fmt(A.defunciones);
-      $('#a-def-l').textContent = A.defuncionesConfirmadas != null
-        ? `Fallecidos: ${fmt(A.defuncionesConfirmadas)} confirmados por dengue y ${fmt(A.defuncionesInvestigacion)} en investigación`
-        : 'Fallecidos por dengue';
-    }
-    let iPico = 0; peru.semanas.forEach((v, i) => { if (v > peru.semanas[iPico]) iPico = i; });
-    $('#a-ultima').textContent = fmt(peru.semanas[iPico]);
-    $('#a-ultima-l').textContent = `Casos en la semana ${A.semanas[iPico]}, la más alta del año hasta ahora`;
-    const kt = $('#a-tend');
-    kt.textContent = textoVariacion(peru.t.v);
-    kt.className = 'kpi-v ' + (peru.t.v > 0 ? 'sube' : peru.t.v < 0 ? 'baja' : '');
-
-    // Resumen en palabras
     const orden = [...deps.values()].sort((a, b) => b.total - a.total);
-    const crecen = [...deps.values()].filter(d => d.t.rec >= 200 && d.t.v !== null && isFinite(d.t.v)).sort((a, b) => b.t.v - a.t.v);
-    let txt = `Hasta la semana ${A.semana} de ${A.anio} se notificaron <b>${fmt(peru.total)} casos de dengue</b> en el Perú`;
+    let txt = `En lo que va de ${A.anio} se reportaron <b>${fmt(peru.total)} casos</b>`;
     if (ant?.casosMismaSemana) {
       const r = peru.total / ant.casosMismaSemana;
-      txt += r >= 1.5 ? `, <b>${r.toLocaleString('es-PE', { maximumFractionDigits: 1 })} veces más</b> que a la misma fecha de ${ant.anio}` : `, frente a ${fmt(ant.casosMismaSemana)} a la misma fecha de ${ant.anio}`;
+      txt += r >= 1.5 ? `: <b>${veces(r)} veces más</b> que el año pasado a estas alturas` : `, frente a ${fmt(ant.casosMismaSemana)} el año pasado a estas alturas`;
     }
-    txt += A.defunciones != null ? `, y <b>${fmt(A.defunciones)} fallecidos</b>.` : '.';
-    if (orden.length >= 3) txt += ` Los departamentos con más casos son <b>${esc(orden[0].nombre)}</b> (${fmt(orden[0].total)}), ${esc(orden[1].nombre)} (${fmt(orden[1].total)}) y ${esc(orden[2].nombre)} (${fmt(orden[2].total)}).`;
-    if (hayTend && peru.t.v !== null) {
-      txt += ` En las últimas 4 semanas completas (${semRec}) hubo ${fmt(peru.t.rec)} casos, <b>${Math.abs(Math.round(peru.t.v))} % ${peru.t.v >= 0 ? 'más' : 'menos'}</b> que en las 4 anteriores: ` +
-        (peru.t.v > 10 ? 'el brote <b>sigue creciendo</b>.' : peru.t.v < -10 ? 'el brote <b>empieza a bajar</b>.' : 'los casos se mantienen.');
-      if (crecen.length && crecen[0].t.v > 20) txt += ` Donde más rápido suben: ${crecen.slice(0, 3).map(d => `${esc(d.nombre)} (+${Math.round(d.t.v)} %)`).join(', ')}.`;
+    txt += '.';
+    if (hayTend && v !== null && isFinite(v)) {
+      const cambio = v >= 100 ? '<b>más del doble</b> que' : v >= 0 ? `<b>${Math.round(v)} % más</b> que` : `<b>${Math.abs(Math.round(v))} % menos</b> que`;
+      txt += ` Solo en el último mes (${esc(mesTxt)}) hubo <b>${fmt(peru.t.rec)}</b>, ${cambio} el mes anterior.`;
     }
+    if (orden.length >= 3) txt += ` Los departamentos más afectados son <b>${esc(orden[0].nombre)}</b>, <b>${esc(orden[1].nombre)}</b> y <b>${esc(orden[2].nombre)}</b>.`;
     $('#ahora-resumen').innerHTML = txt;
 
-    // Mapa por departamento: color según los casos de las últimas 4 semanas completas
+    // Cifras grandes
+    $('#a-casos').textContent = fmt(peru.total);
+    $('#a-casos-l').textContent = `casos en ${A.anio}`;
+    $('#a-casos-s').textContent = `hasta el ${fechaLarga(finSemana(A.anio, A.semana))}`;
+    if (ant?.casosMismaSemana) {
+      const r = peru.total / ant.casosMismaSemana;
+      $('#a-veces').textContent = r >= 1.5 ? `${veces(r)} veces` : `${r >= 1 ? '+' : ''}${Math.round((r - 1) * 100)} %`;
+      $('#a-veces-l').textContent = r >= 1 ? 'más que el año pasado' : 'frente al año pasado';
+      $('#a-veces-s').textContent = `${ant.anio} a la misma fecha: ${fmt(ant.casosMismaSemana)}`;
+    }
+    const iSem = Math.max(0, fin - 1);
+    $('#a-dia').textContent = fmt(peru.semanas[iSem] / 7);
+    $('#a-dia-s').textContent = `promedio de la semana ${rangoSemana(A.anio, A.semanas[iSem])}`;
+    if (A.defunciones != null) {
+      $('#a-def').textContent = fmt(A.defunciones);
+      $('#a-def-s').textContent = A.defuncionesConfirmadas != null
+        ? `${fmt(A.defuncionesConfirmadas)} confirmadas por dengue y ${fmt(A.defuncionesInvestigacion)} en estudio` : 'por dengue en lo que va del año';
+    }
+
+    // Mapa por departamento: color según los casos del último mes
     const maxRec = Math.max(1, ...[...deps.values()].map(d => d.t.rec));
-    const mapa = L.map('mapa-ahora', { zoomSnap: 0.25, preferCanvas: true, scrollWheelZoom: false });
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>',
-      maxZoom: 12, className: 'mapa-base'
-    }).addTo(mapa);
-    mapa.on('click', () => mapa.scrollWheelZoom.enable());
-    mapa.on('mouseout', () => mapa.scrollWheelZoom.disable());
-    const capa = L.geoJSON(gDep, {
+    E.mapaAhora = L.map('mapa-ahora', { zoomSnap: 0.25, preferCanvas: true, scrollWheelZoom: false });
+    capaBase(E.mapaAhora);
+    E.capaAhora = L.geoJSON(gDep, {
       style: f => {
         const d = deps.get(f.properties.FIRST_IDDP);
-        return { fillColor: colorCalor(d && d.t.rec, maxRec) || '#f2f4f3', fillOpacity: d && d.t.rec ? 0.85 : 0.5, color: '#5d6763', weight: 1 };
+        const sel = E.ahora.sel === f.properties.FIRST_IDDP;
+        return { fillColor: colorCalor(d && d.t.rec, maxRec) || SIN_CASOS, fillOpacity: .9, color: sel ? TINTA : '#ffffff', weight: sel ? 3 : 1.2 };
       },
       onEachFeature: (f, l) => {
         l.bindTooltip(() => {
           const d = deps.get(f.properties.FIRST_IDDP);
           if (!d) return `<b>${esc(titulo(f.properties.NOMBDEP))}</b><br>Sin casos reportados en ${A.anio}`;
-          return `<b>${esc(d.nombre)}</b><br>${fmt(d.total)} casos en ${A.anio}<br>${fmt(d.t.rec)} en las semanas ${semRec}` +
-            (d.t.v !== null ? `<br>Tendencia: ${textoVariacion(d.t.v)}` : '');
+          return `<b>${esc(d.nombre)}</b><br>${fmt(d.t.rec)} casos en el último mes<br>${fmt(d.total)} en todo ${A.anio}` +
+            (d.t.v !== null ? `<br>${d.t.v > 0 ? '<span class="sube">▲ Subiendo</span>' : '<span class="baja">▼ Bajando</span>'} ${textoVariacion(d.t.v).replace(/^[▲▼=] /, '')}` : '');
         }, { sticky: true, className: 'tip' });
         l.on({
-          mouseover: e => { e.target.setStyle({ weight: 2.5, color: '#1c2321' }); e.target.bringToFront(); },
-          mouseout: e => capa.resetStyle(e.target),
-          click: () => seleccionarAhora(f.properties.FIRST_IDDP)
+          mouseover: e => { e.target.setStyle({ weight: 3, color: TINTA }); e.target.bringToFront(); },
+          mouseout: e => E.capaAhora.resetStyle(e.target),
+          click: () => seleccionarAhora(f.properties.FIRST_IDDP, true)
         });
       }
-    }).addTo(mapa);
-    mapa.fitBounds(capa.getBounds());
-    $('#leyenda-ahora').innerHTML = `<b>Casos en las semanas ${semRec}</b>
+    }).addTo(E.mapaAhora);
+    E.mapaAhora.fitBounds(E.capaAhora.getBounds());
+    E.ajustados.add('ahora');
+    $('#leyenda-ahora').innerHTML = `<b>Casos en el último mes</b>
       <div class="barra-calor" style="background:linear-gradient(90deg,${CALOR.join(',')})"></div>
-      <div class="extremos"><span>Pocos</span><span>${fmt(maxRec)}</span></div>
-      <div class="it"><i style="background:#f2f4f3"></i> Sin casos</div>`;
+      <div class="extremos"><span>Menos</span><span>Más (${fmt(maxRec)})</span></div>`;
+    $('#ahora-mapa-explica').innerHTML = `cuanto <b>más oscuro</b> el departamento, más casos tuvo en el último mes (${esc(mesTxt)}). Tócalo para ver su curva arriba.`;
 
-    // Tabla
-    $('#ahora-tabla').innerHTML = orden.map(d => {
-      const cls = d.t.v > 0 ? 'sube' : d.t.v < 0 ? 'baja' : '';
-      return `<tr data-id="${esc(d.id)}" tabindex="0"><td>${esc(d.nombre)}</td><td>${fmt(d.total)}</td><td>${fmt(d.t.rec)}</td><td class="${cls}">${textoVariacion(d.t.v)}</td></tr>`;
-    }).join('');
-    const abrir = tr => tr && seleccionarAhora(tr.dataset.id);
-    $('#ahora-tabla').addEventListener('click', e => abrir(e.target.closest('tr[data-id]')));
-    $('#ahora-tabla').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(e.target.closest('tr[data-id]')); } });
+    pintarRankingAhora();
+    $('#ahora-ver-todos').addEventListener('click', () => { E.ahora.todos = !E.ahora.todos; pintarRankingAhora(); });
     $('#ahora-todo').addEventListener('click', () => seleccionarAhora(null));
 
     const fuente = enlaceSeguro(A.fuente);
-    $('#ahora-fuente').innerHTML = `Fuente: informe semanal (sala situacional) de dengue del CDC-MINSA, semana ${A.semana} de ${A.anio}` +
-      (fuente ? ` · <a href="${esc(fuente)}" target="_blank" rel="noopener noreferrer">ver el PDF oficial</a>` : '') +
-      `. Se lee automáticamente cada semana y solo se publica si los totales por departamento cuadran con el total del Perú.`;
+    $('#ahora-fuente').innerHTML = `Fuente: informe semanal de dengue del CDC‑MINSA, semana ${A.semana} de ${A.anio}` +
+      (fuente ? ` · <a href="${esc(fuente)}" target="_blank" rel="noopener noreferrer">ver el informe oficial (PDF)</a>` : '') +
+      `. Esta página lo lee sola cada semana y solo lo publica si los totales cuadran.`;
     seleccionarAhora(null);
   }
 
-  function seleccionarAhora(id) {
+  function pintarRankingAhora() {
+    const Z = E.ahora;
+    const orden = [...Z.deps.values()].sort((a, b) => b.total - a.total);
+    const max = orden[0]?.total || 1;
+    const visibles = Z.todos ? orden : orden.slice(0, 8);
+    const cont = $('#ahora-ranking');
+    cont.innerHTML = visibles.map(d => {
+      const cls = d.t.v > 0 ? 'sube' : d.t.v < 0 ? 'baja' : '';
+      return `<button type="button" class="fila-barra${Z.sel === d.id ? ' activa' : ''}" data-id="${esc(d.id)}" aria-label="${esc(d.nombre)}: ${fmt(d.total)} casos, ${esc(textoVariacion(d.t.v))} en el último mes">
+        <span class="nombre">${esc(d.nombre)}</span>
+        <span class="pista"><span style="width:${(d.total / max * 100).toFixed(1)}%"></span></span>
+        <span class="num">${fmt(d.total)}</span>
+        <span class="tend ${cls}">${textoVariacion(d.t.v)}</span></button>`;
+    }).join('');
+    cont.querySelectorAll('.fila-barra').forEach(b => b.addEventListener('click', () => seleccionarAhora(b.dataset.id, true)));
+    const btn = $('#ahora-ver-todos');
+    btn.hidden = orden.length <= 8;
+    btn.textContent = Z.todos ? 'Ver solo los 8 primeros' : `Ver los ${orden.length} departamentos`;
+  }
+
+  function seleccionarAhora(id, subirAlGrafico = false) {
     const A = E.actual, Z = E.ahora;
     const d = id ? Z.deps.get(id) : null;
     if (id && !d) return;
     Z.sel = id;
+    E.capaAhora?.setStyle(E.capaAhora.options.style);
+    $$('#ahora-ranking .fila-barra').forEach(b => b.classList.toggle('activa', b.dataset.id === id));
     const serie = d || Z.peru;
     const lugar = d ? d.nombre : 'todo el Perú';
-    $('#ahora-curva-titulo').textContent = `Casos por semana en ${A.anio} · ${lugar}`;
+    $('#ahora-curva-lugar').textContent = d ? d.nombre : 'Todo el Perú';
     $('#ahora-todo').hidden = !d;
-    $$('#ahora-tabla tr').forEach(tr => tr.classList.toggle('activa', tr.dataset.id === id));
 
-    const n = A.semanas.length;
-    let txt = `Cada barra es una semana. La última (semana ${A.semanas[n - 1]}, en gris claro) casi siempre se ve más baja porque <b>todavía llegan notificaciones atrasadas</b>; no significa que el brote esté bajando.`;
-    if (serie.previo) txt += ` Antes de la semana ${A.semanas[0]} ya se habían notificado ${fmt(serie.previo)} casos.`;
-    if (serie.t.v !== null) txt += ` En ${esc(lugar)}, las últimas 4 semanas completas tuvieron ${fmt(serie.t.rec)} casos (${textoVariacion(serie.t.v)} frente a las 4 anteriores).`;
-    $('#ahora-curva-explica').innerHTML = txt;
+    const n = A.semanas.length, fin = Z.fin, s = serie.semanas;
+    let iPico = 0; for (let i = 0; i < fin; i++) if (s[i] > s[iPico]) iPico = i;
+    // Título que dice la conclusión
+    const r = s[0] ? s[Math.max(0, fin - 1)] / s[0] : null;
+    let t;
+    if (r && r >= 2) t = `Los casos por semana se multiplicaron por ${r < Math.round(r) ? 'casi ' : ''}${Math.round(r)} desde ${mesDeSemana(A.anio, A.semanas[0])}`;
+    else if (serie.t.v > 10) t = 'Los casos siguen subiendo';
+    else if (serie.t.v < -10) t = 'Los casos están bajando';
+    else t = 'Los casos se mantienen';
+    $('#ahora-curva-titulo').textContent = d ? `${d.nombre}: ${t.charAt(0).toLowerCase()}${t.slice(1)}` : t;
+
+    $('#ahora-leyenda').innerHTML = `<span><i style="background:${SERIE}"></i>Casos de cada semana</span><span><i style="background:${SERIE_CLARA}"></i>Semana más reciente (aún incompleta)</span>`;
+    let exp = `cada barra es <b>una semana</b>; cuanto más alta, más personas con dengue. ` +
+      `La semana más alta fue ${esc(rangoSemana(A.anio, A.semanas[iPico]))}, con <b>${fmt(s[iPico])} casos</b>. ` +
+      `La última barra se ve más baja porque <b>todavía llegan reportes</b>; no significa que el dengue esté bajando.`;
+    if (serie.previo) exp += ` Antes de ${mesDeSemana(A.anio, A.semanas[0])} ya se habían reportado ${fmt(serie.previo)} casos en ${esc(lugar)}.`;
+    $('#ahora-curva-explica').innerHTML = exp;
 
     const colores = A.semanas.map((_, i) => i === n - 1 ? SERIE_CLARA : SERIE);
+    const notas = [{ i: iPico, texto: 'Semana más alta' }];
+    if (n - 1 !== iPico) notas.push({ i: n - 1, texto: 'Aún incompleta', fondo: '#efe3f5', color: SERIE });
     if (!E.grafAhora) {
       E.grafAhora = new Chart($('#g-ahora'), {
         type: 'bar',
-        data: { labels: A.semanas, datasets: [{ label: 'Casos', data: serie.semanas, backgroundColor: colores, borderRadius: 3 }] },
+        data: { labels: A.semanas, datasets: [{ label: 'Casos', data: s, backgroundColor: colores, borderRadius: 5, borderSkipped: 'start', maxBarThickness: 46 }] },
         options: {
-          responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
-          plugins: { legend: { display: false }, tooltip: { callbacks: {
-            title: i => `Semana ${i[0].label} (${mesDeSemana(A.anio, +i[0].label)})`,
-            label: i => `${fmt(i.raw)} casos${i.dataIndex === n - 1 ? ' (semana incompleta)' : ''}`
-          } } },
-          scales: { x: { grid: { display: false }, title: { display: true, text: 'Semana epidemiológica' } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#eef1ef' }, border: { display: false } } }
+          responsive: true, maintainAspectRatio: false, animation: { duration: 350 },
+          layout: { padding: { top: 8 } },
+          plugins: {
+            legend: { display: false }, notas: { items: notas },
+            tooltip: { callbacks: {
+              title: i => `Semana ${rangoSemana(A.anio, +i[0].label)}`,
+              label: i => `${fmt(i.raw)} casos${i.dataIndex === n - 1 ? ' (aún llegan reportes)' : ''}`
+            } }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: tickMes(A.anio, A.semanas), font: { weight: '600' } }, border: { color: '#e8dccb' } },
+            y: ejeY()
+          }
         }
       });
     } else {
-      E.grafAhora.data.datasets[0].data = serie.semanas;
+      E.grafAhora.data.datasets[0].data = s;
+      E.grafAhora.options.plugins.notas.items = notas;
       E.grafAhora.update();
     }
+    if (subirAlGrafico) $('#g-ahora').closest('.tarjeta-grafico').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  // ---------- Datos por año ----------
+  // ======================================================================
+  //  VISTA MAPA: detalle por distrito (datos abiertos)
+  // ======================================================================
+  function llenarSelectores() {
+    const selA = $('#f-anio');
+    [...E.meta.anios].reverse().forEach(a => selA.add(new Option(a.anio, a.anio)));
+    const selDep = $('#f-dep');
+    [...E.deps.entries()].sort((a, b) => a[1].localeCompare(b[1])).forEach(([id, nom]) => selDep.add(new Option(titulo(nom), id)));
+    const ops = [...E.distritos.values()].map(d => `${titulo(d.dist)} (${titulo(d.prov)}, ${titulo(d.dep)})`).sort();
+    $('#lista-distritos').replaceChildren(...ops.map(v => { const o = document.createElement('option'); o.value = v; return o; }));
+
+    const casillas = (contenedor, nombres, clave) => {
+      nombres.forEach((nom, i) => {
+        const lab = document.createElement('label');
+        const inp = document.createElement('input');
+        inp.type = 'checkbox'; inp.value = i; inp.checked = true;
+        inp.addEventListener('change', () => {
+          const marcados = [...contenedor.querySelectorAll('input:checked')].map(x => +x.value);
+          if (!marcados.length) { inp.checked = true; return; }
+          E.f[clave] = new Set(marcados);
+          actualizar();
+        });
+        lab.append(inp, ' ' + nom);
+        contenedor.append(lab);
+      });
+    };
+    casillas($('#f-dx'), E.meta.categorias.dx, 'dx');
+    casillas($('#f-forma'), E.meta.categorias.formas, 'forma');
+  }
+
   async function cargarAnio(anio) {
     if (E.anios.has(anio)) return E.anios.get(anio);
     if (!E.meta.anios.some(a => a.anio === anio)) return null;
@@ -335,7 +477,6 @@
   const pasaFiltro = c => E.f.dx.has(Math.floor(c / NF)) && E.f.forma.has(c % NF);
   const semanaMaxima = () => E.anios.get(E.f.anio)?.semanaMax || 52;
 
-  // ---------- Cálculo ----------
   function calcular() {
     const f = E.f, datos = E.anios.get(f.anio);
     const dist = new Map(), dep = new Map();
@@ -352,10 +493,7 @@
         if (!a) { a = dist.get(ub) || nuevo(); dist.set(ub, a); b = dep.get(depId) || nuevo(); dep.set(depId, b); }
         a.sem[s] += n; b.sem[s] += n;
         const dentro = s >= f.desde && s <= f.hasta;
-        if (!f.dep || depId === f.dep) {
-          curva[s] += n;
-          if (dentro && c % NF >= 1) graves += n;
-        }
+        if (!f.dep || depId === f.dep) { curva[s] += n; if (dentro && c % NF >= 1) graves += n; }
         if (dentro) { a.casos += n; b.casos += n; }
         if (s >= r0 && s <= f.hasta) { a.rec += n; b.rec += n; }
         if (s >= p0 && s < r0) { a.prev += n; b.prev += n; }
@@ -364,7 +502,6 @@
     E.calc = { dist, dep, curva, graves };
   }
 
-  // Curva semanal de un año con los filtros actuales (para comparar)
   function curvaDe(anio) {
     const datos = E.anios.get(anio);
     if (!datos) return null;
@@ -379,9 +516,9 @@
   function promedioPrevio() {
     const previos = E.meta.anios.map(a => a.anio).filter(a => a < E.f.anio).slice(-ANIOS_COMPARACION).filter(a => E.anios.has(a));
     if (!previos.length) return null;
-    const suma = new Array(54).fill(0);
-    for (const a of previos) curvaDe(a).forEach((v, i) => { suma[i] += v; });
-    return { valores: suma.map(v => v / previos.length), desde: previos[0], hasta: previos[previos.length - 1], n: previos.length };
+    const total = new Array(54).fill(0);
+    for (const a of previos) curvaDe(a).forEach((v, i) => { total[i] += v; });
+    return { valores: total.map(v => v / previos.length), desde: previos[0], hasta: previos[previos.length - 1], n: previos.length };
   }
 
   function variacion(x) {
@@ -412,7 +549,6 @@
     return CALOR[Math.min(CALOR.length - 1, Math.floor(t * CALOR.length))];
   }
 
-  // ---------- Mapa ----------
   function datoDe(nivel, p) {
     if (!E.calc) return null;
     return nivel === 'distrito' ? E.calc.dist.get(p.IDDIST) : E.calc.dep.get(p.FIRST_IDDP);
@@ -422,10 +558,10 @@
     return feat => {
       const x = datoDe(nivel, feat.properties);
       const fuera = E.f.dep && nivel === 'distrito' && feat.properties.IDDPTO !== E.f.dep;
-      const fill = E.f.modo === 'calor' ? (colorCalor(x && x.casos, E.max) || '#f2f4f3') : COLORES[semaforo(x, nivel)];
+      const fill = E.f.modo === 'calor' ? (colorCalor(x && x.casos, E.max) || SIN_CASOS) : COLORES[semaforo(x, nivel)];
       return {
-        fillColor: fill, fillOpacity: fuera ? 0.2 : (x && x.casos ? 0.85 : 0.45),
-        color: nivel === 'distrito' ? '#ffffff' : '#7a8580', weight: nivel === 'distrito' ? 0.4 : 1
+        fillColor: fill, fillOpacity: fuera ? 0.18 : (x && x.casos ? 0.88 : 0.5),
+        color: '#ffffff', weight: nivel === 'distrito' ? 0.4 : 1.2
       };
     };
   }
@@ -438,10 +574,10 @@
           ? `${esc(titulo(p.NOMBDIST))}<br><small>${esc(titulo(p.NOMBPROV))}, ${esc(titulo(p.NOMBDEP))}</small>`
           : esc(titulo(p.NOMBDEP));
         const s = semaforo(x, nivel);
-        return `<b>${nom}</b><br>${fmt(x ? x.casos : 0)} casos (SE ${E.f.desde}–${E.f.hasta})<br><span class="punto" style="background:${COLORES[s]}"></span> ${NOMBRE_SEMAFORO[s]}`;
+        return `<b>${nom}</b><br>${fmt(x ? x.casos : 0)} casos<br><i class="punto ${s}"></i>${NOMBRE_SEMAFORO[s]}`;
       }, { sticky: true, className: 'tip' });
       capa.on({
-        mouseover: e => { e.target.setStyle({ weight: 2.5, color: '#1c2321' }); e.target.bringToFront(); },
+        mouseover: e => { e.target.setStyle({ weight: 2.5, color: TINTA }); e.target.bringToFront(); },
         mouseout: e => (nivel === 'distrito' ? E.capaDist : E.capaDep).resetStyle(e.target),
         click: () => mostrarDetalle(nivel, nivel === 'distrito' ? feat.properties.IDDIST : feat.properties.FIRST_IDDP)
       });
@@ -462,26 +598,26 @@
 
   function pintarLeyenda() {
     const caja = $('#leyenda');
+    const nivel = E.f.nivel === 'distrito' ? 'distrito' : 'región';
     if (E.f.modo === 'calor') {
-      caja.innerHTML = `<b>Casos en el período</b>
+      caja.innerHTML = `<b>Casos por ${nivel}</b>
         <div class="barra-calor" style="background:linear-gradient(90deg,${CALOR.join(',')})"></div>
-        <div class="extremos"><span>Pocos</span><span>${fmt(E.max)}</span></div>
-        <div class="it"><i style="background:#f2f4f3"></i> Sin casos</div>`;
+        <div class="extremos"><span>Menos</span><span>Más (${fmt(E.max)})</span></div>
+        <div class="it"><i style="background:${SIN_CASOS}"></i> Sin casos</div>`;
       return;
     }
     let txt;
     if (E.f.criterio === 'tendencia') {
-      txt = { rojo: `Sube más de ${+$('#u-sube').value || 0} %`, amarillo: 'Sube un poco', verde: 'Baja o se mantiene' };
+      txt = { rojo: `Subió más de ${+$('#u-sube').value || 0} %`, amarillo: 'Subió un poco', verde: 'Bajó o se mantuvo' };
     } else {
       const am = +$('#u-amarillo').value, ro = +$('#u-rojo').value;
       txt = { rojo: `${fmt(ro)} casos o más`, amarillo: `${fmt(am)} a ${fmt(ro - 1)} casos`, verde: `1 a ${fmt(am - 1)} casos` };
     }
-    caja.innerHTML = `<b>Semáforo por ${E.f.nivel}</b>` +
-      ['rojo', 'amarillo', 'verde'].map(c => `<div class="it"><i style="background:${COLORES[c]}"></i>${NOMBRE_SEMAFORO[c]}: ${txt[c]}</div>`).join('') +
+    caja.innerHTML = `<b>Semáforo por ${nivel}</b>` +
+      ['rojo', 'amarillo', 'verde'].map(c => `<div class="it"><i style="background:${COLORES[c]}"></i><span><b style="display:inline">${NOMBRE_SEMAFORO[c]}:</b> ${txt[c]}</span></div>`).join('') +
       `<div class="it"><i style="background:${COLORES.gris}"></i>Sin casos</div>`;
   }
 
-  // ---------- Indicadores ----------
   function pintarKPIs() {
     let total = 0, conCasos = 0, rojos = 0, rec = 0, prev = 0;
     for (const [u, x] of E.calc.dist) {
@@ -494,56 +630,65 @@
     $('#k-dist').textContent = fmt(conCasos);
     $('#k-rojo').textContent = fmt(rojos);
     $('#k-grave').textContent = fmt(E.calc.graves);
-    $('#k-grave-pct').textContent = total ? ` (${pct(E.calc.graves, total)} % del total)` : '';
+    $('#k-grave-pct').textContent = total ? ` (${pct(E.calc.graves, total)} %)` : '';
     const v = variacion({ rec, prev });
     const k = $('#k-tend');
     k.textContent = textoVariacion(v);
-    k.style.color = v === null ? '' : v > 0 ? 'var(--rojo)' : 'var(--verde)';
+    k.className = v === null ? '' : v > 0 ? 'sube' : 'baja';
   }
 
-  // ---------- Curva semanal ----------
   function pintarCurva() {
     const c = E.calc.curva, max = Math.max(semanaMaxima(), E.f.hasta);
     const prom = promedioPrevio();
-    const etiquetas = [], datos = [], colores = [], ref = [];
+    const semanas = [], datos = [], colores = [], ref = [];
     for (let s = 1; s <= max; s++) {
-      etiquetas.push(s); datos.push(c[s]);
+      semanas.push(s); datos.push(c[s]);
       colores.push(s >= E.f.desde && s <= E.f.hasta ? SERIE : SERIE_CLARA);
       ref.push(prom ? Math.round(prom.valores[s] * 10) / 10 : null);
     }
     const lugar = E.f.dep ? nombreDep(E.f.dep) : 'todo el Perú';
-    $('#titulo-curva').textContent = `Casos por semana en ${E.f.anio} · ${lugar}`;
+    $('#curva-lugar').textContent = `${E.f.dep ? nombreDep(E.f.dep) : 'Todo el Perú'} · ${E.f.anio}`;
 
-    // Explicación en palabras
     let pico = 0; for (let s = 1; s <= max; s++) if (c[s] > (c[pico] || 0)) pico = s;
-    let txt = `Cada barra es una semana del año. Las barras <b>más oscuras</b> son el período que estás viendo (semanas ${E.f.desde} a ${E.f.hasta}).`;
-    if (pico) txt += ` La semana con más casos fue la <b>${pico}</b> (${esc(mesDeSemana(E.f.anio, pico))}), con ${fmt(c[pico])}.`;
-    if (prom) {
-      const totalAnio = c.reduce((a, b) => a + b, 0), totalProm = prom.valores.reduce((a, b) => a + b, 0);
-      const v = totalProm ? (totalAnio - totalProm) / totalProm * 100 : null;
-      txt += ` La <b>línea gris</b> es el promedio de ${prom.n === 1 ? prom.desde : `${prom.desde} a ${prom.hasta}`}: cuando las barras la superan, hubo más casos de lo habitual.`;
-      if (v !== null && isFinite(v)) txt += ` En total, ${E.f.anio} tuvo <b>${Math.abs(Math.round(v))} % ${v >= 0 ? 'más' : 'menos'}</b> casos que ese promedio.`;
-    }
+    const totalAnio = c.reduce((a, b) => a + b, 0);
+    let vProm = null;
+    if (prom) { const tp = prom.valores.reduce((a, b) => a + b, 0); vProm = tp ? (totalAnio - tp) / tp * 100 : null; }
+    // Título con la conclusión
+    $('#titulo-curva').textContent = vProm !== null && isFinite(vProm) && Math.abs(vProm) >= 10
+      ? `En ${E.f.anio} hubo ${Math.abs(Math.round(vProm))} % ${vProm > 0 ? 'más' : 'menos'} casos de lo normal`
+      : pico ? `El momento más difícil de ${E.f.anio} fue en ${mesDeSemana(E.f.anio, pico)}` : `Casos por semana en ${E.f.anio}`;
+
+    const nombreProm = prom ? `Lo normal: promedio de ${prom.n === 1 ? prom.desde : `${prom.desde} a ${prom.hasta}`}` : '';
+    $('#leyenda-curva').innerHTML = `<span><i style="background:${SERIE}"></i>Casos de cada semana</span>` +
+      (E.f.desde > 1 || E.f.hasta < semanaMaxima() ? `<span><i style="background:${SERIE_CLARA}"></i>Fuera del periodo elegido</span>` : '') +
+      (prom ? `<span><i class="linea"></i>${esc(nombreProm)}</span>` : '');
+    let txt = `cada barra es <b>una semana</b> de ${E.f.anio} en ${esc(lugar)}.`;
+    if (pico) txt += ` La semana con más casos fue ${esc(rangoSemana(E.f.anio, pico))}, con <b>${fmt(c[pico])}</b>.`;
+    if (prom) txt += ` La <b>línea punteada</b> es lo “normal” (el promedio de los años anteriores): si las barras la superan, hubo más casos de lo habitual.`;
     $('#explica-curva').innerHTML = txt;
 
-    const nombreProm = prom ? `Promedio ${prom.n === 1 ? prom.desde : `${prom.desde}–${prom.hasta}`}` : '';
+    const notas = pico ? [{ i: pico - 1, texto: 'Pico' }] : [];
     const sets = [
-      { type: 'bar', label: `Casos ${E.f.anio}`, data: datos, backgroundColor: colores, borderRadius: 3, order: 2 },
-      { type: 'line', label: nombreProm, data: ref, borderColor: REFERENCIA, borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4, tension: .3, order: 1, hidden: !prom }
+      { type: 'bar', label: `Casos ${E.f.anio}`, data: datos, backgroundColor: colores, borderRadius: 4, borderSkipped: 'start', order: 2 },
+      { type: 'line', label: nombreProm, data: ref, borderColor: REFERENCIA, borderWidth: 2.5, borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, tension: .35, order: 1, hidden: !prom }
     ];
     if (!E.graf) {
       E.graf = new Chart($('#g-semanas'), {
-        data: { labels: etiquetas, datasets: sets },
+        data: { labels: semanas, datasets: sets },
         options: {
-          responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
+          responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
           interaction: { mode: 'index', intersect: false },
+          layout: { padding: { top: 8 } },
           plugins: {
-            legend: { display: true, position: 'top', align: 'end', labels: { boxWidth: 12, filter: i => i.text && !(i.datasetIndex === 1 && !promedioPrevio()) } },
-            tooltip: { callbacks: { title: i => `Semana ${i[0].label} (${mesDeSemana(E.f.anio, +i[0].label)})`, label: i => i.raw == null ? null : `${i.dataset.label}: ${fmt(i.raw)} casos` } }
+            legend: { display: false }, notas: { items: notas },
+            tooltip: { callbacks: {
+              title: i => `Semana ${rangoSemana(E.f.anio, +i[0].label)}`,
+              label: i => i.raw == null ? null : i.datasetIndex === 0 ? `${fmt(i.raw)} casos` : `Lo normal: ${fmt(i.raw)}`
+            } }
           },
           scales: {
-            x: { grid: { display: false }, title: { display: true, text: 'Semana epidemiológica' }, ticks: { maxTicksLimit: 18 } },
-            y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#eef1ef' }, border: { display: false } }
+            x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: (v, i) => tickMes(E.f.anio, E.graf ? E.graf.data.labels : semanas)(v, i), font: { weight: '600' } }, border: { color: '#e8dccb' } },
+            y: ejeY()
           },
           onClick: (_, el) => {
             if (!el.length) return;
@@ -556,16 +701,14 @@
         }
       });
     } else {
-      E.graf.data.labels = etiquetas;
-      E.graf.data.datasets[0].data = datos;
-      E.graf.data.datasets[0].label = sets[0].label;
-      E.graf.data.datasets[0].backgroundColor = colores;
+      E.graf.data.labels = semanas;
+      Object.assign(E.graf.data.datasets[0], { data: datos, label: sets[0].label, backgroundColor: colores });
       Object.assign(E.graf.data.datasets[1], { data: ref, label: nombreProm, hidden: !prom });
+      E.graf.options.plugins.notas.items = notas;
       E.graf.update();
     }
   }
 
-  // ---------- Ranking ----------
   function pintarRanking() {
     const filas = [];
     if (E.f.nivel === 'distrito') {
@@ -578,15 +721,14 @@
       for (const [id, x] of E.calc.dep) if (x.casos) filas.push({ id, nom: nombreDep(id), sub: '', x, n: 'departamento' });
     }
     filas.sort((a, b) => b.x.casos - a.x.casos);
-    $('#titulo-ranking').textContent = `${E.f.nivel === 'distrito' ? 'Distritos' : 'Departamentos'} con más casos`;
+    $('#titulo-ranking').textContent = `${E.f.nivel === 'distrito' ? 'Distritos' : 'Regiones'} con más casos`;
     $('#ranking').innerHTML = filas.slice(0, 30).map((r, i) => {
       const s = semaforo(r.x, r.n);
-      return `<tr data-id="${esc(r.id)}" data-n="${r.n}" tabindex="0"><td>${i + 1}</td><td>${esc(r.nom)}${r.sub ? `<br><small class="nota">${esc(r.sub)}</small>` : ''}</td>
-       <td>${fmt(r.x.casos)}</td><td><span class="punto" style="background:${COLORES[s]}" title="${NOMBRE_SEMAFORO[s]}"></span><span class="vh">${NOMBRE_SEMAFORO[s]}</span></td></tr>`;
+      return `<tr data-id="${esc(r.id)}" data-n="${r.n}" tabindex="0"><td>${i + 1}</td><td>${esc(r.nom)}${r.sub ? `<br><small>${esc(r.sub)}</small>` : ''}</td>
+       <td>${fmt(r.x.casos)}</td><td><i class="punto ${s}" title="${NOMBRE_SEMAFORO[s]}"></i><span class="vh">${NOMBRE_SEMAFORO[s]}</span></td></tr>`;
     }).join('') || '<tr><td colspan="4" class="nota">Sin casos con estos filtros.</td></tr>';
   }
 
-  // ---------- Detalle de un lugar ----------
   function mostrarDetalle(nivel, id) {
     E.seleccion = { nivel, id };
     if (!E.calc) return;
@@ -595,40 +737,36 @@
     if (nivel === 'distrito') {
       const d = E.distritos.get(id);
       nombre = d ? titulo(d.dist) : `Ubigeo ${id}`;
-      ruta = d ? `${titulo(d.prov)}, ${titulo(d.dep)} · Ubigeo ${id}` : '';
-    } else { nombre = nombreDep(id); ruta = 'Departamento'; }
+      ruta = d ? `${titulo(d.prov)}, ${titulo(d.dep)}` : '';
+    } else { nombre = nombreDep(id); ruta = 'Región'; }
     const s = semaforo(x, nivel), v = variacion(x);
-
-    let frase = `Entre las semanas ${E.f.desde} y ${E.f.hasta} de ${E.f.anio} se notificaron <b>${fmt(x.casos)}</b> casos.`;
+    const periodo = E.f.desde === 1 && E.f.hasta >= semanaMaxima() ? `todo ${E.f.anio}` :
+      `${E.f.anio}, ${rangoSemana(E.f.anio, E.f.desde).split(' al ')[0]} al ${fechaLarga(finSemana(E.f.anio, E.f.hasta))}`;
+    let frase = `En ${esc(periodo)} se reportaron <b>${fmt(x.casos)} casos</b>.`;
     if (x.rec || x.prev) {
-      frase += ` En las últimas 4 semanas del período hubo ${fmt(x.rec)}`;
-      frase += v === Infinity ? ', cuando en las 4 anteriores no hubo ninguno.' :
-        v > 0 ? `, <b>más</b> que en las 4 anteriores (${fmt(x.prev)}).` :
-        v < 0 ? `, <b>menos</b> que en las 4 anteriores (${fmt(x.prev)}).` : ', igual que en las 4 anteriores.';
+      frase += v === Infinity ? ' En el último mes aparecieron casos nuevos, cuando antes no había.' :
+        v > 0 ? ` En el último mes los casos <b class="sube">subieron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` :
+        v < 0 ? ` En el último mes los casos <b class="baja">bajaron</b> (${fmt(x.prev)} → ${fmt(x.rec)}).` : ' En el último mes se mantuvieron igual.';
     }
     $('#detalle').innerHTML = `
-      <h2>Detalle</h2>
       <div class="lugar">${esc(nombre)}</div><div class="ruta">${esc(ruta)}</div>
-      <p><span class="chip ${s}">${NOMBRE_SEMAFORO[s]}</span></p>
+      <p style="margin-top:8px"><span class="chip ${s}">${NOMBRE_SEMAFORO[s]}</span></p>
       <p class="frase">${frase}</p>
-      <div class="cifras">
-        <div><b>${fmt(x.casos)}</b><span>Casos SE ${E.f.desde} a ${E.f.hasta}</span></div>
-        <div><b>${textoVariacion(v)}</b><span>Cambio en 4 semanas</span></div>
-      </div>
       <div class="mini"><canvas id="g-mini" role="img" aria-label="Casos por semana en ${esc(nombre)}"></canvas></div>`;
     if (E.mini) E.mini.destroy();
     const hasta = Math.max(semanaMaxima(), E.f.hasta);
+    const semanas = Array.from({ length: hasta }, (_, i) => i + 1);
     E.mini = new Chart($('#g-mini'), {
       type: 'line',
-      data: {
-        labels: Array.from({ length: hasta }, (_, i) => i + 1),
-        datasets: [{ data: x.sem.slice(1, hasta + 1), borderColor: SERIE, borderWidth: 2, backgroundColor: 'rgba(37,125,224,.12)', fill: true, pointRadius: 0, pointHoverRadius: 4, tension: .3 }]
-      },
+      data: { labels: semanas, datasets: [{ data: x.sem.slice(1, hasta + 1), borderColor: SERIE, borderWidth: 2.5, backgroundColor: 'rgba(110,51,144,.14)', fill: true, pointRadius: 0, pointHoverRadius: 5, tension: .35 }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Semana ${i[0].label}`, label: i => `${fmt(i.raw)} casos` } } },
-        scales: { x: { ticks: { maxTicksLimit: 6 }, grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0, maxTicksLimit: 4 }, border: { display: false } } }
+        plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Semana ${rangoSemana(E.f.anio, +i[0].label)}`, label: i => `${fmt(i.raw)} casos` } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { autoSkip: false, maxRotation: 0, callback: (v, i) => { const t = tickMes(E.f.anio, semanas)(v, i); return ['Ene', 'Abr', 'Jul', 'Oct'].includes(t) ? t : ''; } } },
+          y: { beginAtZero: true, ticks: { maxTicksLimit: 3, callback: v => abreviar(v) }, border: { display: false }, grid: { color: '#f1e9de' } }
+        }
       }
     });
   }
@@ -639,14 +777,13 @@
       const p = l.feature.properties;
       if ((nivel === 'distrito' ? p.IDDIST : p.FIRST_IDDP) === id) {
         E.mapa.fitBounds(l.getBounds(), { maxZoom: nivel === 'distrito' ? 11 : 8, padding: [20, 20] });
-        l.setStyle({ weight: 3, color: '#1c2321' });
+        l.setStyle({ weight: 3, color: TINTA });
         setTimeout(() => capa.resetStyle(l), 1500);
       }
     });
     mostrarDetalle(nivel, id);
   }
 
-  // ---------- Resumen en palabras (arriba de la página) ----------
   function totalesAnio(anio) {
     const datos = E.anios.get(anio);
     if (!datos) return null;
@@ -662,34 +799,48 @@
   function pintarResumen() {
     const a = E.f.anio, t = totalesAnio(a);
     if (!t) return;
-    const ultimo = a === E.meta.ultimoAnio;
-    $('#intro-etiqueta').textContent = `Resumen ${a}`;
+    $('#intro-etiqueta').textContent = `Mapa por distrito · ${a}`;
     const [depTop, nTop] = [...t.porDep].sort((x, y) => y[1] - x[1])[0] || [];
     let pico = 1; for (let s = 1; s < 54; s++) if (t.sem[s] > t.sem[pico]) pico = s;
-    let txt = `En ${a} se notificaron <b>${fmt(t.total)} casos de dengue</b> en el Perú`;
-    txt += ultimo && t.semanaMax < 52 ? ` (hasta la semana ${t.semanaMax}).` : '.';
-    if (depTop) txt += ` <b>${esc(nombreDep(depTop))}</b> fue el departamento con más casos: ${fmt(nTop)}, el ${pct(nTop, t.total)} % del país.`;
-    txt += ` El peor momento fue la semana ${pico}, en ${esc(mesDeSemana(a, pico))}, con ${fmt(t.sem[pico])} casos.`;
+    let txt = `En ${a} se reportaron <b>${fmt(t.total)} casos</b> de dengue.`;
+    if (depTop) txt += ` <b>${esc(nombreDep(depTop))}</b> tuvo más casos que cualquier otra región: ${pct(nTop, t.total)} de cada 100.`;
+    txt += ` El peor momento fue en <b>${esc(mesDeSemana(a, pico))}</b>.`;
     const ant = E.meta.anios.find(x => x.anio === a - 1);
     if (ant && ant.casos) {
       const v = (t.total - ant.casos) / ant.casos * 100;
-      txt += ` Frente a ${a - 1}, los casos ${v >= 0 ? 'subieron' : 'bajaron'} un <b>${Math.abs(Math.round(v))} %</b>.`;
+      txt += ` Frente a ${a - 1}, los casos ${v >= 0 ? 'subieron' : 'bajaron'} un ${Math.abs(Math.round(v))} %.`;
     }
+    txt += ' Toca un distrito para ver su detalle.';
     $('#resumen').innerHTML = txt;
   }
 
-  // ---------- Historia: casos por año ----------
+  // ======================================================================
+  //  VISTA HISTORIA
+  // ======================================================================
   function pintarHistoria() {
-    const anios = E.meta.anios;
+    const anios = E.meta.anios.map(a => ({ anio: a.anio, casos: a.casos, enCurso: false }));
+    const A = E.actual;
+    if (A && A.anio > E.meta.ultimoAnio) anios.push({ anio: A.anio, casos: A.peru.total, enCurso: true });
     const orden = [...anios].sort((a, b) => b.casos - a.casos);
-    const primero = anios[0], ult = anios[anios.length - 1];
-    $('#explica-historia').innerHTML =
-      `Desde ${primero.anio}, el MINSA registra <b>${fmt(E.meta.validas)} casos</b> en sus datos abiertos. ` +
-      `Los años con más casos fueron <b>${orden[0].anio}</b> (${fmt(orden[0].casos)}) y <b>${orden[1].anio}</b> (${fmt(orden[1].casos)}). ` +
-      `Los grandes brotes suelen coincidir con lluvias y calor intensos en la costa norte y la selva, como el Niño costero de 2017 y 2023. ` +
-      `La barra azul fuerte es el año que estás viendo en el mapa.` +
-      (ult.semanaMax < 52 ? ` ${ult.anio} solo tiene datos hasta la semana ${ult.semanaMax}.` : '');
-    const colores = anios.map(a => a.anio === E.f.anio ? SERIE : SERIE_CLARA);
+    const completos = anios.filter(a => !a.enCurso);
+    const ordenC = [...completos].sort((a, b) => b.casos - a.casos);
+    const enCurso = anios.find(a => a.enCurso);
+    $('#historia-grafico-titulo').textContent = `${ordenC[0].anio} y ${ordenC[1].anio} fueron los peores años de dengue`;
+    let txt = `Desde ${anios[0].anio}, el dengue ha tenido años tranquilos y años con <b>grandes brotes</b>. ` +
+      `Los peores fueron <b>${ordenC[0].anio}</b> (${fmt(ordenC[0].casos)} casos) y <b>${ordenC[1].anio}</b> (${fmt(ordenC[1].casos)}). ` +
+      `Los brotes grandes suelen llegar con <b>lluvias y calor fuera de lo normal</b>, como el Niño costero de 2017 y 2023.`;
+    if (enCurso) {
+      const puesto = orden.findIndex(a => a.enCurso) + 1;
+      txt += ` <b>${enCurso.anio}</b> ya suma ${fmt(enCurso.casos)} casos y todavía no termina: hoy es el <b>${puesto}.º peor año</b> registrado.`;
+    }
+    $('#explica-historia').innerHTML = txt;
+    $('#leyenda-anios').innerHTML = `<span><i style="background:${SERIE}"></i>Año que estás viendo en el mapa (${E.f.anio})</span>` +
+      `<span><i style="background:#c9a3da"></i>Otros años</span>` +
+      (enCurso ? `<span><i style="background:${COLORES.rojo}"></i>${enCurso.anio} (aún en curso)</span>` : '');
+
+    const colores = anios.map(a => a.enCurso ? COLORES.rojo : a.anio === E.f.anio ? SERIE : '#c9a3da');
+    const notas = [{ i: anios.indexOf(ordenC[0]), texto: 'El peor año' }];
+    if (enCurso) notas.push({ i: anios.length - 1, texto: 'En curso', fondo: COLORES.rojo });
     if (E.grafAnios) {
       E.grafAnios.data.datasets[0].backgroundColor = colores;
       E.grafAnios.update();
@@ -697,26 +848,33 @@
     }
     E.grafAnios = new Chart($('#g-anios'), {
       type: 'bar',
-      data: { labels: anios.map(a => a.anio), datasets: [{ label: 'Casos', data: anios.map(a => a.casos), backgroundColor: colores, borderRadius: 3 }] },
+      data: { labels: anios.map(a => a.anio), datasets: [{ label: 'Casos', data: anios.map(a => a.casos), backgroundColor: colores, borderRadius: 5, borderSkipped: 'start' }] },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Año ${i[0].label}`, label: i => `${fmt(i.raw)} casos` } } },
-        scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: v => fmt(v) }, grid: { color: '#eef1ef' }, border: { display: false } } },
+        layout: { padding: { top: 10 } },
+        plugins: {
+          legend: { display: false }, notas: { items: notas },
+          tooltip: { callbacks: { title: i => `Año ${i[0].label}${anios[i[0].dataIndex].enCurso ? ' (aún en curso)' : ''}`, label: i => `${fmt(i.raw)} casos` } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, autoSkipPadding: 8, font: { weight: '600' } }, border: { color: '#e8dccb' } },
+          y: ejeY()
+        },
         onHover: (e, el) => { e.native.target.style.cursor = el.length ? 'pointer' : 'default'; },
         onClick: (_, el) => {
           if (!el.length) return;
-          elegirAnio(anios[el[0].index].anio).then(() => $('#tablero').scrollIntoView());
+          const a = anios[el[0].index];
+          if (a.enCurso) { location.hash = '#inicio'; return; }
+          elegirAnio(a.anio).then(() => { location.hash = '#mapa'; });
         }
       }
     });
   }
 
-  // ---------- Perfil: quiénes se enferman ----------
   function pintarPerfil() {
     const datos = E.anios.get(E.f.anio);
     if (!datos) return;
     const m = E.meta;
-    // perfil[dep][categoria] = [mujeres, hombres, edad0..edad4]
     const sumar = (ignorarDx, ignorarForma) => {
       const tot = { forma: [0, 0, 0], dx: [0, 0], sexo: [0, 0], edad: new Array(m.edades.length).fill(0), n: 0 };
       for (const [dep, cats] of Object.entries(datos.perfil)) {
@@ -737,7 +895,7 @@
     const barras = (sel, nombres, valores) => {
       const total = valores.reduce((a, b) => a + b, 0), max = Math.max(...valores, 1);
       $(sel).innerHTML = nombres.map((n, i) => `
-        <div class="barra-fila"><span>${esc(n)}</span><span class="valor">${fmt(valores[i])} · ${pct(valores[i], total)} %</span>
+        <div class="barra-fila"><span>${esc(n)}</span><span class="valor">${pct(valores[i], total)} % <small>(${fmt(valores[i])})</small></span>
         <div class="pista"><span style="width:${(valores[i] / max * 100).toFixed(1)}%"></span></div></div>`).join('');
     };
     barras('#p-gravedad', m.categorias.formas, sumar(false, true).forma);
@@ -749,11 +907,11 @@
     $('#titulo-quienes').textContent = `¿Quiénes se enfermaron ${lugar} en ${E.f.anio}?`;
     const g = sumar(false, true), totF = g.forma.reduce((a, b) => a + b, 0);
     const gTop = base.edad.indexOf(Math.max(...base.edad));
+    const graves = pct(g.forma[1] + g.forma[2], totF);
     $('#explica-quienes').innerHTML = base.n ? (
-      `De cada 100 casos, <b>${pct(base.sexo[0], base.n)} fueron mujeres</b> y ${pct(base.sexo[1], base.n)} hombres. ` +
-      `El grupo con más casos fue el de <b>${esc(m.edades[gTop])}</b> (${pct(base.edad[gTop], base.n)} %). ` +
-      `<b>${pct(g.forma[1] + g.forma[2], totF)} de cada 100</b> tuvieron signos de alarma o fueron graves: ` +
-      `por eso es clave reconocer los signos de alarma a tiempo. Estas cifras cuentan todo el año, con los filtros de diagnóstico y gravedad que elegiste.`
+      `El dengue afecta a <b>todas las edades</b>, pero el grupo con más casos fue el de <b>${esc(m.edades[gTop])}</b>. ` +
+      `Se enfermaron casi por igual mujeres (${pct(base.sexo[0], base.n)} %) y hombres (${pct(base.sexo[1], base.n)} %). ` +
+      `<b>${graves} de cada 100</b> personas tuvieron signos de alarma o un cuadro grave: por eso es clave <a href="#aprende">reconocer los signos de alarma</a>.`
     ) : 'No hay casos con estos filtros.';
   }
 
@@ -791,12 +949,17 @@
     b.hidden = false;
     const r = boton.getBoundingClientRect();
     b.style.left = Math.max(8, Math.min(window.innerWidth - b.offsetWidth - 8, r.left)) + 'px';
-    b.style.top = Math.min(window.innerHeight - b.offsetHeight - 8, r.bottom + 6) + 'px';
+    b.style.top = Math.max(8, Math.min(window.innerHeight - b.offsetHeight - 90, r.bottom + 8)) + 'px';
     b.querySelector('.cerrar').focus();
   }
 
+  function abrirFiltros() { $('#panel-filtros').classList.add('abierto'); $('#btn-filtros').setAttribute('aria-expanded', 'true'); }
+  function cerrarFiltros() { $('#panel-filtros')?.classList.remove('abierto'); $('#btn-filtros')?.setAttribute('aria-expanded', 'false'); }
+
   // ---------- Controles ----------
   function conectarControles() {
+    window.addEventListener('hashchange', () => irA(vistaDeHash()));
+
     $('#f-anio').addEventListener('change', e => elegirAnio(+e.target.value));
     const sem = () => {
       detenerAnimacion();
@@ -811,7 +974,7 @@
     $('#f-sem-hasta').addEventListener('change', sem);
     $('#btn-anio').addEventListener('click', () => { detenerAnimacion(); anioCompleto(); });
     $('#btn-ult4').addEventListener('click', () => { detenerAnimacion(); ultimas4(); });
-    $('#btn-play').addEventListener('click', animar);
+    $('#btn-play').addEventListener('click', () => { cerrarFiltros(); animar(); });
 
     $('#f-dep').addEventListener('change', e => {
       E.f.dep = e.target.value;
@@ -825,6 +988,7 @@
       const d = [...E.distritos.values()].find(d => norm(`${d.dist} (${d.prov}, ${d.dep})`) === v) ||
                 [...E.distritos.values()].find(d => norm(d.dist) === v);
       if (!d) return;
+      cerrarFiltros();
       if (E.f.nivel !== 'distrito') cambiarNivel('distrito');
       if (d.enMapa) enfocar('distrito', d.ubigeo); else mostrarDetalle('distrito', d.ubigeo);
     });
@@ -847,17 +1011,26 @@
       const d = E.distritos.get(tr.dataset.id);
       if (tr.dataset.n === 'distrito' && d && !d.enMapa) mostrarDetalle('distrito', tr.dataset.id);
       else enfocar(tr.dataset.n, tr.dataset.id);
+      if (window.innerWidth < 1100) $('#detalle').scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
     $('#ranking').addEventListener('click', e => abrirFila(e.target.closest('tr[data-id]')));
     $('#ranking').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirFila(e.target.closest('tr[data-id]')); } });
 
+    // Hoja de filtros (celular y pantallas medianas)
+    $('#btn-filtros').addEventListener('click', e => { e.stopPropagation(); abrirFiltros(); });
+    $('#cerrar-filtros').addEventListener('click', cerrarFiltros);
+    document.addEventListener('click', e => {
+      const p = $('#panel-filtros');
+      if (p.classList.contains('abierto') && !p.contains(e.target) && !e.target.closest('#btn-filtros') && !e.target.closest('#burbuja')) cerrarFiltros();
+    });
+
     // Ayuda
     $$('.ayuda').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); mostrarAyuda(b); }));
     $('#burbuja .cerrar').addEventListener('click', () => { $('#burbuja').hidden = true; });
-    document.addEventListener('click', e => { if (!e.target.closest('#burbuja')) $('#burbuja').hidden = true; });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#burbuja').hidden = true; });
+    document.addEventListener('click', e => { if (!e.target.closest('#burbuja') && !e.target.closest('.ayuda')) $('#burbuja').hidden = true; });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#burbuja').hidden = true; cerrarFiltros(); } });
 
-    // Foto de la ovitrampa (opcional)
+    // Foto de la ovitrampa (sección oculta por ahora)
     const img = $('#img-trampa');
     const sinFoto = () => $('#foto-trampa').classList.add('sin-foto');
     img.addEventListener('error', sinFoto);
@@ -870,14 +1043,14 @@
     $('#u-amarillo').value = UMBRALES[n].amarillo;
     $('#u-rojo').value = UMBRALES[n].rojo;
     E.seleccion = null;
-    $('#detalle').innerHTML = '<h2>Detalle</h2><p class="nota">Toca un lugar en el mapa o en la tabla para ver su detalle.</p>';
+    $('#detalle').innerHTML = '<h2>Detalle</h2><p class="nota">Toca un lugar en el mapa o en la lista para ver su detalle.</p>';
     actualizar();
   }
 
   function detenerAnimacion() {
     if (!E.play) return;
     clearInterval(E.play); E.play = null;
-    $('#btn-play').textContent = '▶ Animar el año';
+    $('#btn-play').textContent = '▶ Ver cómo avanzó, semana a semana';
   }
 
   function animar() {
@@ -895,6 +1068,10 @@
     E.play = setInterval(paso, 600);
   }
 
+  // Muestra la vista correcta desde el primer momento (antes de que terminen de cargar los datos)
+  for (const s of $$('.vista')) s.hidden = s.dataset.vista !== vistaDeHash();
+  for (const a of $$('.barra-inferior a')) if (a.dataset.ir === vistaDeHash()) a.setAttribute('aria-current', 'page');
+
   iniciar().catch(err => {
     console.error(err);
     const c = $('#cargando');
@@ -902,6 +1079,7 @@
     c.textContent = location.protocol === 'file:'
       ? 'Abre la página con un servidor local (Live Server en VS Code), no con doble clic sobre el archivo.'
       : 'No se pudieron cargar los datos. Recarga la página en unos minutos.';
-    $('#estado-texto').textContent = 'No se pudieron cargar los datos.';
+    $('#ahora-resumen').textContent = 'No se pudieron cargar los datos. Recarga la página en unos minutos.';
+    $('#estado-corto').textContent = 'Sin conexión';
   });
 })();

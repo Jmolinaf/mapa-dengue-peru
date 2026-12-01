@@ -84,8 +84,8 @@ Para actualizar los datos a mano: `node scripts/actualizar-datos.mjs` (requiere 
 
 - **Sin servidor, sin base de datos, sin contraseñas ni datos personales.** El CSV del MINSA no trae nombres;
   la web solo publica conteos agregados por distrito y semana.
-- **Política de seguridad de contenido (CSP):** la página solo ejecuta código propio; el único servicio externo
-  son las imágenes del mapa base de OpenStreetMap.
+- **Política de seguridad de contenido (CSP):** la página solo ejecuta código propio; los únicos servicios externos
+  son las fuentes de Google Fonts (Fraunces y Plus Jakarta Sans) y las imágenes del mapa base de OpenStreetMap.
 - **Sin CDN:** Leaflet y Chart.js están copiados en `vendor/` y se verificaron contra la firma de npm.
 - **Todo texto que viene de los datos se escapa** antes de mostrarse (protege contra inyección de código).
 - **El script solo descarga desde dominios `gob.pe`**, limita el tamaño, valida columnas y **no reemplaza los datos**
@@ -94,10 +94,10 @@ Para actualizar los datos a mano: `node scripts/actualizar-datos.mjs` (requiere 
 
 ## Personalizar
 
-- **Sección de la ovitrampa:** está oculta. Para mostrarla, en `index.html` quita `hidden` de `<section id="invento" ...>`,
-  descomenta su enlace en el menú, cambia `TU_CORREO@ejemplo.com` por tu correo y pon una foto en `img/ovitrampa.jpg`.
+- **Sección de la ovitrampa:** está oculta. Para mostrarla, en `index.html` quita `hidden` de `<section id="invento" ...>`, agrega una pestaña en la barra inferior,
+  cambia `TU_CORREO@ejemplo.com` por tu correo y pon una foto en `img/ovitrampa.jpg`.
 - **Umbrales del semáforo:** al inicio de `js/app.js`, en `UMBRALES`.
-- **Colores:** al inicio de `css/estilos.css`.
+- **Colores (paleta peruana) y tipografía:** al inicio de `css/estilos.css`.
 
 ## Fuentes y avisos
 
